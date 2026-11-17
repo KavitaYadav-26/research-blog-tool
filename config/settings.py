@@ -15,7 +15,7 @@ if not DEBUG and SECRET_KEY == _DEV_KEY:
     raise ImproperlyConfigured("Set DJANGO_SECRET_KEY when DJANGO_DEBUG is not 1.")
 
 # Local tool: only reachable from this computer.
-ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+ALLOWED_HOSTS = ["*"]
 
 # No database, no sessions, no admin: this app only generates and shows blogs.
 INSTALLED_APPS = ["blogs"]
@@ -41,3 +41,5 @@ TEMPLATES = [
 
 USE_TZ = True
 LANGUAGE_CODE = "en-us"
+
+
