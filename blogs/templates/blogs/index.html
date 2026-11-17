@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf_token }}">
+<title>Research Blog Tool</title>
+<style>
+  :root {
+    --bg: #f6f1e9;
+    --surface: #fffdf8;
+    --ink: #231f1a;
+    --muted: #6b6155;
+    --line: #e3d9c9;
+    --accent: #b4431c;
+    --accent-ink: #ffffff;
+    --accent-soft: #f7e4d9;
+    --ok: #2f6b3f;
+    --ok-soft: #e3f0e6;
+    --warn: #8a5a00;
+    --warn-soft: #fbefd0;
+    --err: #a1261b;
+    --err-soft: #fbe4e1;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16130e;
+      --surface: #1f1b15;
+      --ink: #f0e9dd;
+      --muted: #a89d8c;
+      --line: #373027;
+      --accent: #e5875a;
+      --accent-ink: #1a0f08;
+      --accent-soft: #3b2518;
+      --ok: #7cc58f;
+      --ok-soft: #1d2f22;
+      --warn: #e8c068;
+      --warn-soft: #34290f;
+      --err: #f08a80;
+      --err-soft: #3a1b18;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 64px; }
+  header.top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+  header.top h1 { font-family: var(--serif); font-size: 28px; margin: 0; letter-spacing: -0.01em; }
+  header.top p { margin: 0; color: var(--muted); font-size: 14px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 24px; align-items: start; }
+  @media (max-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .stack > * + * { margin-top: 18px; }
+
+  label.field { display: block; font-weight: 600; font-size: 14px; margin-bottom: 8px; }
+  input[type="text"] {
+    width: 100%; font: inherit; font-size: 17px; color: var(--ink);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+  }
+  input[type="text"]::placeholder { color: var(--muted); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  input[type="text"]:focus-visible { outline-offset: 0; border-color: var(--accent); }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .chip {
+    font: inherit; font-size: 13px; color: var(--ink); background: transparent; cursor: pointer;
+    border: 1px dashed var(--line); border-radius: 999px; padding: 5px 12px;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  .row { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-top: 18px; }
+  fieldset { border: 0; padding: 0; margin: 0; }
+  legend { font-weight: 600; font-size: 14px; margin-bottom: 8px; padding: 0; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label { padding: 9px 16px; font-size: 14px; cursor: pointer; color: var(--muted); }
+  .seg input:checked + label { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .seg input:focus-visible + label { outline: 3px solid var(--accent); outline-offset: -3px; }
+
+  button.primary {
+    font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: 10px;
+    background: var(--accent); color: var(--accent-ink); padding: 11px 22px; margin-left: auto;
+  }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+  button.primary:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.ghost {
+    font: inherit; font-size: 13px; cursor: pointer; color: var(--ink); background: transparent;
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px;
+  }
+  button.ghost:hover { border-color: var(--accent); color: var(--accent); }
+
+  .banner { border-radius: 10px; padding: 12px 14px; font-size: 14px; background: var(--err-soft); color: var(--err); }
+
+  /* Progress */
+  .progress h2 { font-size: 15px; margin: 0 0 12px; display: flex; justify-content: space-between; }
+  .progress h2 span { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 14px; color: var(--muted); }
+  .steps li.done { color: var(--ink); }
+  .steps li.now { color: var(--ink); font-weight: 600; }
+  .dot { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--line); }
+  .steps li.done .dot { background: var(--ok); border-color: var(--ok); }
+  .steps li.now .dot { border-color: var(--line); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .steps li.now .dot { animation-duration: 3s; } }
+  .hint { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+
+  /* Result */
+  .result-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .result-head h2 { font-family: var(--serif); font-size: 22px; margin: 0; }
+  .badge { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .actions { margin-left: auto; display: flex; gap: 8px; }
+
+  .seo { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 16px; }
+  .seo > div { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 9px 12px; font-size: 14px; }
+  .seo > div + div { border-top: 1px solid var(--line); }
+  .seo dt { color: var(--muted); }
+  .seo dd { margin: 0; overflow-wrap: anywhere; }
+  .count { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .count.over { background: var(--warn-soft); color: var(--warn); }
+  @media (max-width: 560px) { .seo > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+  .tabs button {
+    font: inherit; font-size: 14px; background: none; border: 0; cursor: pointer; color: var(--muted);
+    padding: 8px 14px; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+
+  .article { font-family: var(--serif); font-size: 18px; line-height: 1.7; max-width: 68ch; }
+  .article h1 { font-size: 32px; line-height: 1.2; margin: 0 0 16px; }
+  .article h2 { font-size: 24px; margin: 32px 0 10px; line-height: 1.3; }
+  .article h3 { font-size: 20px; margin: 24px 0 8px; }
+  .article p { margin: 0 0 16px; }
+  .article a { color: var(--accent); overflow-wrap: anywhere; }
+  .article ul, .article ol { padding-left: 24px; margin: 0 0 16px; }
+  .article blockquote { margin: 0 0 16px; padding-left: 16px; border-left: 3px solid var(--accent); color: var(--muted); }
+  .article table { border-collapse: collapse; display: block; overflow-x: auto; }
+  .article th, .article td { border: 1px solid var(--line); padding: 6px 10px; }
+  pre.raw {
+    margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 13px;
+    line-height: 1.6; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+  }
+
+  /* Saved blogs */
+  aside h2 { font-size: 15px; margin: 0 0 10px; }
+  .saved { list-style: none; margin: 0; padding: 0; }
+  .saved button {
+    width: 100%; text-align: left; font: inherit; font-size: 14px; color: var(--ink); background: none;
+    border: 0; border-radius: 8px; padding: 8px 10px; cursor: pointer;
+  }
+  .saved button:hover { background: var(--accent-soft); }
+  .saved button[aria-current="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .saved .name { display: block; text-transform: capitalize; overflow-wrap: anywhere; }
+  .saved .when { display: block; font-size: 12px; color: var(--muted); }
+  .empty { font-size: 13px; color: var(--muted); margin: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Research Blog Tool</h1>
+    <p>Give a topic. It searches the web, reads the pages and writes a sourced SEO blog.</p>
+  </header>
+
+  <div class="layout">
+    <main class="stack">
+      <form id="form" class="card" autocomplete="off">
+        <label class="field" for="topic">Topic</label>
+        <input id="topic" type="text" maxlength="200" required placeholder="e.g. best street food in Delhi">
+        <div class="chips" aria-label="Example topics">
+          <button type="button" class="chip">best street food in Delhi</button>
+          <button type="button" class="chip">history of Taj Mahal</button>
+          <button type="button" class="chip">how does UPI work</button>
+        </div>
+        <div class="row">
+          <fieldset>
+            <legend>Length</legend>
+            <div class="seg">
+              <input type="radio" name="length" id="len-short" value="short" checked>
+              <label for="len-short">Short · ~600 words</label>
+              <input type="radio" name="length" id="len-long" value="long">
+              <label for="len-long">Long · ~1200 words</label>
+            </div>
+          </fieldset>
+          <button id="go" type="submit" class="primary">Generate blog</button>
+        </div>
+      </form>
+
+      <div id="error" class="banner" role="alert" hidden></div>
+
+      <section id="progress" class="card progress" hidden>
+        <h2>Working on it <span id="elapsed">0s</span></h2>
+        <ol id="steps" class="steps" aria-live="polite"></ol>
+        <p class="hint">This usually takes 1 to 3 minutes. You can keep this tab open.</p>
+      </section>
+
+      <section id="result" class="card" hidden>
+        <div class="result-head">
+          <h2 id="result-title"></h2>
+          <span id="result-badge" class="badge" hidden></span>
+          <div class="actions">
+            <button id="copy" type="button" class="ghost">Copy Markdown</button>
+            <button id="download" type="button" class="ghost">Download .md</button>
+          </div>
+        </div>
+        <dl id="seo" class="seo" hidden></dl>
+        <div class="tabs" role="tablist" aria-label="View">
+          <button id="tab-preview" role="tab" aria-selected="true" aria-controls="panel-preview">Preview</button>
+          <button id="tab-md" role="tab" aria-selected="false" aria-controls="panel-md">Markdown</button>
+        </div>
+        <div id="panel-preview" role="tabpanel" aria-labelledby="tab-preview" class="article"></div>
+        <div id="panel-md" role="tabpanel" aria-labelledby="tab-md" hidden><pre id="raw" class="raw"></pre></div>
+      </section>
+    </main>
+
+    <aside class="card">
+      <h2>Saved blogs</h2>
+      <ul id="saved" class="saved"></ul>
+      <p id="saved-empty" class="empty" hidden>Nothing saved yet.</p>
+    </aside>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var csrf = document.querySelector('meta[name="csrf"]').content;
+  var current = null;
+  var pollTimer = null;
+  var clockTimer = null;
+
+  function showError(message) {
+    var box = $("error");
+    box.textContent = message;
+    box.hidden = !message;
+  }
+
+  function request(url, options) {
+    options = options || {};
+    options.cache = "no-store";
+    return fetch(url, options).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        if (!response.ok) { throw new Error(data.error || "Request failed (" + response.status + ")"); }
+        return data;
+      });
+    });
+  }
+
+  // ---------- Progress ----------
+  function renderSteps(steps, running) {
+    var list = $("steps");
+    list.textContent = "";
+    steps.forEach(function (text, i) {
+      var li = document.createElement("li");
+      var dot = document.createElement("span");
+      dot.className = "dot";
+      dot.setAttribute("aria-hidden", "true");
+      var label = document.createElement("span");
+      label.textContent = text;
+      var isLast = i === steps.length - 1;
+      li.className = running && isLast ? "now" : "done";
+      li.appendChild(dot);
+      li.appendChild(label);
+      list.appendChild(li);
+    });
+  }
+
+  function startClock() {
+    var started = Date.now();
+    $("elapsed").textContent = "0s";
+    clearInterval(clockTimer);
+    clockTimer = setInterval(function () {
+      var s = Math.floor((Date.now() - started) / 1000);
+      $("elapsed").textContent = s >= 60 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : s + "s";
+    }, 1000);
+  }
+
+  function stopWork() {
+    clearInterval(pollTimer);
+    clearInterval(clockTimer);
+    $("go").disabled = false;
+    $("go").textContent = "Generate blog";
+  }
+
+  function poll(jobId) {
+    var failures = 0;
+    pollTimer = setInterval(function () {
+      request("/api/status/" + encodeURIComponent(jobId)).then(function (data) {
+        failures = 0;
+        if (data.status === "running") {
+          renderSteps(data.steps, true);
+        } else if (data.status === "done") {
+          stopWork();
+          $("progress").hidden = true;
+          showResult(data);
+          loadSaved(data.file);
+        } else {
+          stopWork();
+          $("progress").hidden = true;
+          showError(data.error || "Something went wrong.");
+        }
+      }).catch(function (err) {
+        failures += 1;
+        if (failures >= 5 || /not found/i.test(err.message)) {
+          stopWork();
+          $("progress").hidden = true;
+          showError(err.message);
+        }
+      });
+    }, 1500);
+  }
+
+  // ---------- Result ----------
+  function seoRow(label, value, limit) {
+    var row = document.createElement("div");
+    var dt = document.createElement("dt");
+    dt.textContent = label;
+    var dd = document.createElement("dd");
+    dd.textContent = value;
+    row.appendChild(dt);
+    row.appendChild(dd);
+    if (limit) {
+      var count = document.createElement("span");
+      count.className = "count" + (value.length > limit ? " over" : "");
+      count.textContent = value.length + " / " + limit;
+      row.appendChild(count);
+    }
+    return row;
+  }
+
+  function showResult(data) {
+    current = data;
+    showError("");
+    var meta = data.meta || {};
+    $("result-title").textContent = data.item || meta.title || (data.file || "").replace(/\.md$/, "").replace(/-/g, " ");
+
+    var badge = $("result-badge");
+    if (data.mode) {
+      badge.textContent = data.mode === "list" ? "Best-of pick" : "Single topic";
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+
+    var seo = $("seo");
+    seo.textContent = "";
+    if (meta.title) { seo.appendChild(seoRow("Title", meta.title, 60)); }
+    if (meta.description) { seo.appendChild(seoRow("Meta description", meta.description, 155)); }
+    if (meta.slug) { seo.appendChild(seoRow("URL slug", meta.slug, 0)); }
+    seo.hidden = !seo.children.length;
+
+    $("panel-preview").innerHTML = data.html;   // sanitized on the server (nh3)
+    $("raw").textContent = data.markdown;
+    selectTab("preview");
+    $("result").hidden = false;
+    $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function selectTab(name) {
+    var preview = name === "preview";
+    $("tab-preview").setAttribute("aria-selected", String(preview));
+    $("tab-md").setAttribute("aria-selected", String(!preview));
+    $("panel-preview").hidden = !preview;
+    $("panel-md").hidden = preview;
+  }
+
+  $("tab-preview").addEventListener("click", function () { selectTab("preview"); });
+  $("tab-md").addEventListener("click", function () { selectTab("md"); });
+
+  function flash(button, text) {
+    var original = button.textContent;
+    button.textContent = text;
+    setTimeout(function () { button.textContent = original; }, 1500);
+  }
+
+  $("copy").addEventListener("click", function () {
+    if (!current) { return; }
+    var button = this;
+    var done = function () { flash(button, "Copied"); };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(current.markdown).then(done, function () { flash(button, "Copy failed"); });
+    } else {
+      var area = document.createElement("textarea");
+      area.value = current.markdown;
+      document.body.appendChild(area);
+      area.select();
+      try { document.execCommand("copy"); done(); } catch (e) { flash(button, "Copy failed"); }
+      document.body.removeChild(area);
+    }
+  });
+
+  $("download").addEventListener("click", function () {
+    if (!current) { return; }
+    var blob = new Blob([current.markdown], { type: "text/markdown;charset=utf-8" });
+    var link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = current.file || "blog.md";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
+  });
+
+  // ---------- Saved blogs ----------
+  function loadSaved(activeFile) {
+    request("/api/blogs").then(function (data) {
+      var list = $("saved");
+      list.textContent = "";
+      $("saved-empty").hidden = data.blogs.length > 0;
+      data.blogs.forEach(function (blog) {
+        var li = document.createElement("li");
+        var button = document.createElement("button");
+        button.type = "button";
+        if (blog.file === activeFile) { button.setAttribute("aria-current", "true"); }
+        var name = document.createElement("span");
+        name.className = "name";
+        name.textContent = blog.file.replace(/\.md$/, "").replace(/-/g, " ");
+        var when = document.createElement("span");
+        when.className = "when";
+        when.textContent = new Date(blog.modified * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+        button.appendChild(name);
+        button.appendChild(when);
+        button.addEventListener("click", function () {
+          request("/api/blogs/" + encodeURIComponent(blog.file)).then(function (data) {
+            showResult(data);
+            loadSaved(blog.file);
+          }).catch(function (err) { showError(err.message); });
+        });
+        li.appendChild(button);
+        list.appendChild(li);
+      });
+    }).catch(function () { /* the list is optional; ignore errors */ });
+  }
+
+  // ---------- Form ----------
+  Array.prototype.forEach.call(document.querySelectorAll(".chip"), function (chip) {
+    chip.addEventListener("click", function () {
+      $("topic").value = chip.textContent;
+      $("topic").focus();
+    });
+  });
+
+  $("form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    var topic = $("topic").value.trim();
+    if (!topic) { return; }
+    var length = document.querySelector('input[name="length"]:checked').value;
+
+    showError("");
+    $("result").hidden = true;
+    $("go").disabled = true;
+    $("go").textContent = "Generating…";
+    $("progress").hidden = false;
+    renderSteps(["Starting"], true);
+    startClock();
+
+    request("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+      body: JSON.stringify({ topic: topic, length: length })
+    }).then(function (data) {
+      poll(data.job_id);
+    }).catch(function (err) {
+      stopWork();
+      $("progress").hidden = true;
+      showError(err.message);
+    });
+  });
+
+  loadSaved();
+})();
+</script>
+</body>
+</html>
