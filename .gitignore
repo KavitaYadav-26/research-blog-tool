@@ -2,3 +2,8 @@
 venv/
 outputs/
 __pycache__/
+*.pyc
+db.sqlite3
+staticfiles/
+generated_images/
+published/
