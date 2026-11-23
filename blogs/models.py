@@ -114,3 +114,27 @@ class Blog(models.Model):
 
     def __str__(self):
         return self.title or f"Blog for job {self.job_id}"
+
+
+class Video(models.Model):
+    """Phase 2: the video made from a published blog. One per blog job."""
+
+    class Status(models.TextChoices):
+        GENERATING = "generating", "Writing the script"
+        FAILED = "failed", "Failed"
+        SCRIPT_REVIEW = "script_review", "Script in review"
+        SCRIPT_APPROVED = "script_approved", "Script approved"
+        VOICING = "voicing", "Making the voice"
+        BUILDING = "building", "Building the video"
+        VIDEO_READY = "video_ready", "Video ready"
+
+    job = models.OneToOneField(BlogJob, on_delete=models.CASCADE, related_name="video")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.GENERATING)
+    error = models.TextField(blank=True)
+    script = models.JSONField(default=dict, blank=True)  # {"scenes": [...]}
+    render = models.JSONField(default=dict, blank=True)  # the built video: {"file", "seconds", "bytes"} or {"progress"}
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Video for job {self.job_id} [{self.status}]"

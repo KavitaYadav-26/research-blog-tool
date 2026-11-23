@@ -19,7 +19,6 @@ from blogs.pipeline.utils import PipelineError, ask_json
 logger = logging.getLogger(__name__)
 
 STAGE = "images"
-MAX_IMAGES = 4              # one hero picture plus up to three section pictures
 SKIP_HEADINGS = {"conclusion", "sources"}
 # Used to make a regenerated picture different from the one before it.
 VARIATIONS = ["", "from a different angle", "wide composition", "at golden hour",
@@ -160,7 +159,7 @@ def run(job, ctx):
     if not sections:
         raise PipelineError("The blog has no sections to illustrate.")
     sections_text = "\n\n".join(f"## {h}\n{_squeeze(t, 350)}" for h, t in sections)
-    max_images = min(MAX_IMAGES, 1 + len(sections))
+    max_images = 1 + len(sections)  # one hero picture + one picture per section, no fixed cap
 
     data = ask_json(prompts.image_plan_prompt(blog.title, ctx["topic"]["subject"], sections_text, max_images))
     plan = _clean_plan(data, [h for h, _ in sections], max_images)

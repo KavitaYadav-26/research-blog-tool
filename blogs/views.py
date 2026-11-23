@@ -3,14 +3,17 @@ from datetime import timedelta
 from threading import Lock
 
 from django.conf import settings
-from django.http import FileResponse, Http404, HttpResponse, JsonResponse
+import mimetypes
+import re
+
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
-from . import review
+from . import review, video_review
 from .models import Blog, BlogJob
 from .pipeline import publish as publisher
 from .pipeline.runner import start_job
@@ -21,6 +24,43 @@ MAX_TOPIC_LENGTH = 200
 STALE_AFTER = timedelta(minutes=60)  # a job untouched this long is treated as dead (server restarted)
 
 _start_lock = Lock()
+
+
+def _ranged(request, path, content_type=None, as_attachment=False, filename=None):
+    """Send a file so the browser can jump forward and back (HTTP Range). Django's FileResponse alone cannot do this."""
+    content_type = content_type or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+    size = path.stat().st_size
+    m = re.match(r"bytes=(\d*)-(\d*)$", request.headers.get("Range", "").strip())
+    if not m or (not m[1] and not m[2]) or as_attachment:
+        response = FileResponse(open(path, "rb"), content_type=content_type, as_attachment=as_attachment, filename=filename)
+        response["Accept-Ranges"] = "bytes"
+        return response
+    if m[1]:
+        start = int(m[1])
+        end = int(m[2]) if m[2] else size - 1
+    else:                                       # "bytes=-500" means the last 500 bytes
+        start, end = max(0, size - int(m[2])), size - 1
+    end = min(end, size - 1)
+    if start > end or start >= size:
+        response = HttpResponse(status=416)
+        response["Content-Range"] = f"bytes */{size}"
+        return response
+
+    def chunks(left=end - start + 1):
+        with open(path, "rb") as f:
+            f.seek(start)
+            while left > 0:
+                data = f.read(min(1024 * 256, left))
+                if not data:
+                    break
+                left -= len(data)
+                yield data
+
+    response = StreamingHttpResponse(chunks(), status=206, content_type=content_type)
+    response["Content-Range"] = f"bytes {start}-{end}/{size}"
+    response["Content-Length"] = str(end - start + 1)
+    response["Accept-Ranges"] = "bytes"
+    return response
 
 
 def _error(message, status):
@@ -172,3 +212,100 @@ def package(request, job_id):
     response = HttpResponse(data, content_type="application/zip")
     response["Content-Disposition"] = f'attachment; filename="{blog.slug or "blog"}.zip"'
     return response
+
+
+@never_cache
+@require_GET
+def published_file(request, job_id, rest=""):
+    """The published blog page (with its video) opened from this tool, so you can see exactly what was packaged."""
+    blog = _blog_or_none(job_id)
+    if blog is None or blog.status != Blog.Status.PUBLISHED:
+        raise Http404("This blog is not published yet.")
+    root = publisher.package_dir(blog).resolve()
+    path = (root / (rest or "index.html")).resolve()
+    if root not in path.parents or not path.is_file():      # nothing outside the package folder can be reached
+        raise Http404("No such file.")
+    return _ranged(request, path)
+
+
+# ---------- Video (Phase 2) ----------
+
+@never_cache
+@require_GET
+def video(request, job_id):
+    blog = _blog_or_none(job_id)
+    if blog is None:
+        return _error("Blog not found.", 404)
+    return JsonResponse(video_review.build_payload(blog.job, blog))
+
+
+@require_POST
+def video_action(request, job_id):
+    blog = _blog_or_none(job_id)
+    if blog is None:
+        return _error("Blog not found.", 404)
+    try:
+        data = json.loads(request.body or b"{}")
+    except ValueError:
+        return _error("Invalid request.", 400)
+    if not isinstance(data, dict):
+        return _error("Invalid request.", 400)
+    try:
+        message = video_review.apply_action(blog.job, blog, data)
+    except video_review.VideoError as e:
+        return _error(str(e), 400)
+    return JsonResponse({"message": message, "video": video_review.build_payload(blog.job, blog)})
+
+
+@never_cache
+@require_GET
+def video_audio(request, job_id, n):
+    from .models import Video
+    from .video import voice as vvoice
+    video = Video.objects.filter(job_id=job_id).first()
+    scene = next((s for s in (video.script or {}).get("scenes", []) if s["n"] == n), None) if video else None
+    audio = (scene or {}).get("audio") or {}
+    path = vvoice.voice_dir(video.job) / audio["file"] if audio.get("file") else None
+    if not path or not path.exists():
+        raise Http404("No such audio.")
+    return _ranged(request, path, "audio/mpeg")
+
+
+@never_cache
+@require_GET
+def video_file(request, job_id):
+    from .models import Video
+    from .video import assemble
+    video = Video.objects.filter(job_id=job_id, status=Video.Status.VIDEO_READY).first()
+    path = assemble.video_path(video.job, (video.render or {}).get("file")) if video else None
+    if not path or not path.exists():
+        raise Http404("The video is not built yet.")
+    name = (video.job.blog.slug or "video") + ".mp4"
+    return _ranged(request, path, "video/mp4", as_attachment=bool(request.GET.get("download")), filename=name)
+
+
+@never_cache
+@require_GET
+def video_thumb(request, job_id):
+    from .models import Video
+    from .video import assemble, thumbnail
+    video = Video.objects.filter(job_id=job_id, status=Video.Status.VIDEO_READY).first()
+    if not video:
+        raise Http404("The video is not built yet.")
+    path = assemble.video_dir(video.job) / f"thumb-{video.job.blog.pk}.jpg"
+    try:
+        thumbnail.make(video.job, video.job.blog.title, path)
+    except Exception as e:
+        raise Http404("No thumbnail: " + str(e)) from e
+    return FileResponse(open(path, "rb"), content_type="image/jpeg")
+
+
+@never_cache
+@require_GET
+def video_presenter(request, job_id):
+    import mimetypes
+    from .video import presenter as vpresenter
+    path = vpresenter.current_portrait()
+    if not path:
+        raise Http404("The presenter has not been drawn yet.")
+    return FileResponse(open(path, "rb"), content_type=mimetypes.guess_type(str(path))[0] or "image/jpeg")

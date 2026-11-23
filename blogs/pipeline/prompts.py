@@ -140,7 +140,7 @@ Scope: {scope}
 Reader objective: {objective}
 Time period: {time_period}
 
-Each item in the blog will be researched separately, using the same list of aspects. Write up to {max_aspects} aspects, the ones most useful for the reader objective.
+Each item in the blog will be researched separately, using the same list of aspects. Decide yourself how many aspects this topic really needs: as many as it takes to cover it well for the reader objective, and no more. A small topic may need only a few; a big topic may need many. Each aspect becomes one section of the blog, so every aspect must add something new and no two may overlap. Do not pad the list and do not cut useful aspects. Never write more than {max_aspects} (a safety limit, not a target).
 {history_rule}
 
 For each aspect give:
@@ -281,9 +281,8 @@ Blog topic: "{topic}"
 
 # Shared style for all images in one blog
 IMAGE_STYLE = (
-    "high-quality editorial photography, realistic details, "
-    "natural lighting, professional composition, rich but natural colours, "
-    "sharp details, no text, no letters, no watermark, no logo"
+    "high quality, natural colours, soft light, sharp detail, wide landscape composition, "
+    "no text, no letters, no watermark, no logo"
 )
 
 
@@ -291,13 +290,13 @@ def image_plan_prompt(title, subject, sections_text, max_images):
     return f"""You are a professional blog art director.
 
 Read the blog title, subject and sections carefully.
-Plan up to {max_images} different AI-generated images.
+Plan up to {max_images} different AI-generated images: one hero picture plus one picture for EVERY section below.
 
 Blog title: "{title}"
 Subject: {subject}
 
 Rules:
-- Generate multiple images, not just one.
+- Give every section its own picture. Only skip a section if it truly cannot be shown visually.
 - The first image must be the main blog cover with "section": "hero".
 - Other images must visually explain different blog sections.
 - Use the exact section heading for each image's "section".
@@ -307,11 +306,12 @@ Rules:
 - Describe the actual scene in detail: subject, setting, background, activity, composition, camera angle, lighting and mood.
 - Write each image prompt in 3-5 descriptive English sentences.
 - Use a landscape 16:9 composition suitable for blog articles.
-- For historical, religious and cultural topics, maintain visual and cultural accuracy.
-- Represent religious subjects respectfully. Do not create detailed deity faces.
+- The blog can be about ANY topic (food, tech, travel, health, business, history, culture...). Pick ONE visual style that suits this topic (for example realistic photo style for food, travel, products and tech; illustration for history, ideas and abstract topics) and use that same style in every prompt so the pictures look like one set.
+- Make each scene concrete and specific to its section: real objects, places, tools and situations from the text, not generic stock scenes.
+- Only if the topic is religious, historical or cultural: stay accurate and respectful. Show places, objects, symbols and crowds from a distance. Never draw a god, deity or holy figure as a person; show a symbol or the place instead.
+- No real or named people and no close-up faces. Show people only in general terms.
 - No text, letters, captions, watermark or logo inside images.
 - Write one accurate alt text under 120 characters for each image.
-- Return fewer images rather than repeating scenes.
 
 Return ONLY valid JSON in this format:
 {{"images": [
@@ -321,3 +321,22 @@ Return ONLY valid JSON in this format:
 
 BLOG SECTIONS:
 {sections_text}"""
+
+
+def video_scene_prompt(topic, kind, heading, points, facts_text, words):
+    if kind == "intro":
+        job = f"Write the opening of the video: a short hook, then say what the video covers. Cover this: {points}"
+    elif kind == "outro":
+        job = f"Write the closing of the video: sum up what the viewer learned and end calmly. Cover this: {points}"
+    else:
+        job = f'Narrate the section "{heading}" using ONLY the facts below.'
+    facts = f"\n\nFACTS (the only things you may state):\n{facts_text}" if facts_text else ""
+    return f"""You write the spoken narration for ONE scene of a short explainer video about "{topic}".
+{job}
+
+Rules:
+- About {words} words. It will be read aloud by a voice, so write the way people speak: short sentences, plain words.
+- Plain text only: no headings, no bullet points, no markdown, no emojis, no stage directions, no "Scene 1".
+- Do not add any fact, name, date or number that is not in the facts. {"Do not state any fact at all in this part." if not facts_text else ""}
+- Do not say "in this section" or "as mentioned above". Do not greet the viewer twice.
+- Write numbers so a voice can read them naturally.{facts}"""

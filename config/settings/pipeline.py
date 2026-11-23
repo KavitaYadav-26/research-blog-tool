@@ -81,7 +81,9 @@ DATE_YEAR_MAX = _int("DATE_YEAR_MAX", 2100)
 
 
 # --- Research plan ---
-PLAN_MAX_ASPECTS = _int("PLAN_MAX_ASPECTS", 6)
+# Safety ceiling only (protects time and token quota). The AI decides the real number of sections from the topic.
+# The old .env name PLAN_MAX_ASPECTS (often left at 3) is ignored on purpose: the topic decides the section count.
+PLAN_MAX_ASPECTS = _int("PLAN_ASPECT_CEILING", 12)
 PLAN_QUERIES_PER_ASPECT = _int("PLAN_QUERIES_PER_ASPECT", 2)
 
 
@@ -115,3 +117,9 @@ IMAGE_MAX_WAIT = _int("IMAGE_MAX_WAIT", 60)
 # --- Publish package (SEO page) ---
 SITE_URL = (env("SITE_URL") or "").rstrip("/")   # where you will upload it, e.g. https://example.com/blog (optional)
 AUTHOR_NAME = env("AUTHOR_NAME") or ""           # shown in the page's structured data (optional)
+
+
+# --- Video (Phase 2) ---
+VIDEO_WORDS_PER_SCENE = _int("VIDEO_WORDS_PER_SCENE", 60)   # spoken words per scene (about 25 seconds)
+VIDEO_MAX_RETRIES = _int("VIDEO_MAX_RETRIES", 1)            # rewrites of a scene that breaks the fact rules
+VIDEO_WORDS_PER_SECOND = 2.5                                 # used only to estimate the length

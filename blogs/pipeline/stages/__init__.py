@@ -9,5 +9,5 @@ STAGES = [
     ("outline", "Outlining the blog", outline.run),
     ("write", "Writing the blog", write.run),
     ("fact_check", "Checking facts and overlap", fact_check.run),
-    ("images", "Finding licensed images", images.run),
+    ("images", "Creating images", images.run),
 ]

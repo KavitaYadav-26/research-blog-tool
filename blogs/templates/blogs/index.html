@@ -103,6 +103,8 @@
   .status-chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; font-weight: 700; background: var(--warn-soft); color: var(--warn); }
   .status-chip[data-status="approved"], .status-chip[data-status="published"] { background: var(--ok-soft); color: var(--ok); }
   .status-chip[data-status="draft"] { background: var(--err-soft); color: var(--err); }
+  .status-chip[data-status="script_approved"] { background: var(--ok-soft); color: var(--ok); }
+  .status-chip[data-status="failed"] { background: var(--err-soft); color: var(--err); }
   button.ghost, a.ghost { display: inline-flex; align-items: center; gap: 8px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; text-decoration: none; }
   button.ghost:hover:not(:disabled), a.ghost:hover { border-color: var(--accent); color: var(--accent); }
   button.ghost:disabled { opacity: .5; cursor: not-allowed; }
@@ -225,6 +227,36 @@
   .saved .eye:hover { border-color: var(--accent); color: var(--accent); }
   .busy { cursor: progress; }
   .busy button { pointer-events: none; opacity: .6; }
+
+  /* Video (Phase 2) */
+  #video .card-title { flex-wrap: wrap; }
+  #video .scenes { display: grid; gap: 14px; margin-top: 6px; }
+  .scene { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px; border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: var(--bg); }
+  @media (max-width: 640px) { .scene { grid-template-columns: minmax(0, 1fr); } }
+  .scene .thumb { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; background: var(--line); display: block; }
+  .scene .shead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+  .scene .shead b { color: var(--ink); font-size: 14px; }
+  .scene textarea { width: 100%; min-height: 92px; font: inherit; font-size: 14px; line-height: 1.5; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; resize: vertical; }
+  .scene .issues { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13px; list-style: none; }
+  .scene .issues li + li { margin-top: 4px; }
+  .scene audio { width: 100%; height: 36px; margin-top: 8px; }
+  .scene .vstate { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
+  .scene .vstate.ready { background: var(--ok-soft); color: var(--ok); }
+  .presenter { display: flex; align-items: center; gap: 14px; margin: 4px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+  .presenter img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 2px solid var(--accent, #c2410c); flex: none; background: var(--line); }
+  .presenter .ptext { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); }
+  .presenter .ptext b { display: block; color: var(--ink); font-size: 14px; margin-bottom: 2px; }
+  #v-player { margin: 16px 0 4px; }
+  #v-qa { margin: 14px 0 0; display: grid; gap: 6px; }
+  #v-qa .qa-row { display: flex; gap: 10px; align-items: baseline; font-size: 13px; color: var(--muted); }
+  #v-qa .qa-row b { color: var(--text, inherit); font-weight: 600; }
+  #v-qa .qa-row.bad b { color: #e5736b; }
+  #v-qa .qa-row.warn b { color: #d9a441; }
+  #v-thumbbox { display: flex; gap: 12px; align-items: center; margin-top: 14px; font-size: 13px; color: var(--muted); }
+  #v-thumbbox img { width: 160px; border-radius: 8px; display: block; }
+  #v-player video { width: 100%; max-height: 520px; border-radius: 14px; background: #000; display: block; }
+  #v-player .vmeta { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .scene .srow { display: flex; justify-content: flex-end; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -245,6 +277,7 @@
     <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
   </defs>
 </svg>
@@ -351,6 +384,41 @@
           <button id="act-publish" type="button" class="act publish"><svg class="i"><use href="#i-rocket"/></svg><span id="publish-text">Publish</span></button>
         </div>
         <p id="review-hint" class="hint" hidden></p>
+      </section>
+
+      <section id="video" class="card" hidden>
+        <div class="card-title">
+          <span class="tico"><svg class="i"><use href="#i-video"/></svg></span>
+          <h2>Video</h2>
+          <span id="v-chip" class="status-chip"></span>
+        </div>
+        <div id="v-flash" class="flash" role="status" hidden></div>
+        <p id="v-note" class="hint" style="margin-top:0"></p>
+        <div id="v-presenter" class="presenter" hidden>
+          <img id="v-pimg" alt="" hidden>
+          <div class="ptext"><b id="v-ptitle"></b><span id="v-pnote"></span></div>
+          <button id="v-pnew" type="button" class="ghost small">New presenter</button>
+        </div>
+        <div id="v-scenes" class="scenes"></div>
+        <p id="v-check" class="hint" hidden></p>
+        <div id="v-player" hidden>
+          <video id="v-video" controls preload="metadata"></video>
+          <div class="vmeta"><span id="v-vinfo"></span><a id="v-dl" class="ghost small">Download video (.mp4)</a></div>
+          <div id="v-qa"></div>
+          <div id="v-thumbbox"><img id="v-thumb" alt="Thumbnail"><span>Thumbnail made from the top picture and the title. It is used when you publish.</span></div>
+          <p id="v-pub" class="hint" hidden></p>
+        </div>
+        <div class="foot">
+          <button id="v-reopen" type="button" class="ghost small">Reopen script</button>
+          <span class="spacer"></span>
+          <button id="v-generate" type="button" class="act save"><svg class="i"><use href="#i-wand"/></svg><span id="v-generate-text">Write script</span></button>
+          <button id="v-voice" type="button" class="act save"><svg class="i"><use href="#i-wand"/></svg><span id="v-voice-text">Make voice</span></button>
+          <button id="v-build" type="button" class="act publish"><svg class="i"><use href="#i-rocket"/></svg><span id="v-build-text">Build video</span></button>
+          <button id="v-vapprove" type="button" class="act review"><svg class="i"><use href="#i-shield"/></svg>Approve video</button>
+          <button id="v-vpublish" type="button" class="act publish"><svg class="i"><use href="#i-rocket"/></svg><span id="v-vpublish-text">Publish video</span></button>
+          <button id="v-approve" type="button" class="act review"><svg class="i"><use href="#i-shield"/></svg>Approve script</button>
+        </div>
+        <p id="v-hint" class="hint" hidden></p>
       </section>
 
       <details id="progress" class="card progress">
@@ -724,8 +792,236 @@
     }
 
     $("result").hidden = false;
+    loadVideo(data.id);
     if (scroll) { $("result").scrollIntoView({ behavior: "smooth", block: "start" }); }
   }
+
+  // ---------- Video script (Phase 2). Everything shown comes from /api/blogs/<id>/video ----------
+  var videoTimer = null;
+  var videoFor = null;
+
+  function vflash(message, isError) {
+    var box = $("v-flash");
+    box.textContent = message || "";
+    box.className = "flash" + (isError ? " err" : "");
+    box.hidden = !message;
+  }
+
+  function renderVideo(v) {
+    var chip = $("v-chip");
+    chip.textContent = v.status_label;
+    chip.setAttribute("data-status", v.status);
+    var note = $("v-note");
+    var seconds = v.totals.seconds + (v.totals.seconds_is_real ? " seconds of real speech" : " seconds of speech (estimate)");
+    if (!v.available) {
+      note.textContent = "Publish the blog first. The video script is made from the published blog.";
+    } else if (v.status === "generating") {
+      note.textContent = "Writing the script from the blog. This takes about a minute.";
+    } else if (v.status === "voicing") {
+      note.textContent = "Making the voice, scene by scene. This takes about a minute.";
+    } else if (v.status === "building") {
+      note.textContent = "Building the video" + (v.progress ? ": " + v.progress : "") + ". This takes a minute or two.";
+    } else if (v.status === "failed") {
+      note.textContent = "The script could not be written: " + v.error;
+    } else if (v.status === "video_ready") {
+      note.textContent = "The video is ready (" + seconds + "). Edit a scene to change it; the video must then be built again.";
+    } else if (v.status === "script_approved") {
+      note.textContent = v.voice.ready ? "The voice is ready for every scene. Press Build video."
+        : "Script approved. Press Make voice" + (v.voice.missing ? " (" + v.voice.missing + " scene(s) need a voice)." : ".");
+    } else if (v.scenes.length) {
+      note.textContent = v.totals.scenes + " scenes, about " + v.totals.words + " words, " + seconds + ". Edit any scene, then approve.";
+    } else {
+      note.textContent = "Press Write script. It uses only the facts already checked for the blog.";
+    }
+    if (v.error && v.status !== "failed") { note.textContent += " Problem: " + v.error; }
+
+    var pr = v.presenter;
+    $("v-presenter").hidden = !(v.available && v.scenes.length);
+    $("v-ptitle").textContent = pr.label;
+    $("v-pnote").textContent = pr.note;
+    $("v-pimg").hidden = !pr.url;
+    if (pr.url) { $("v-pimg").src = pr.url; }
+    $("v-pnew").hidden = !pr.can_new;
+    $("v-pnew").disabled = v.status === "generating" || v.status === "voicing" || v.status === "building";
+    var holder = $("v-scenes");
+    holder.textContent = "";
+    v.scenes.forEach(function (s) {
+      var row = make("div", "scene");
+      if (s.image_url) {
+        var im = make("img", "thumb");
+        im.src = s.image_url;
+        im.alt = "";
+        im.loading = "lazy";
+        row.appendChild(im);
+      } else {
+        row.appendChild(make("div", "thumb"));
+      }
+      var body = make("div");
+      var head = make("div", "shead");
+      head.appendChild(make("b", "", s.n + ". " + s.heading));
+      head.appendChild(make("span", "", s.words + " words"));
+      if (v.status === "script_approved" || v.status === "video_ready" || v.status === "voicing" || v.status === "building") {
+        head.appendChild(make("span", "vstate" + (s.voice_state === "ready" ? " ready" : ""),
+          s.voice_state === "ready" ? "voice " + s.seconds + " s" : s.voice_state === "outdated" ? "voice outdated" : "no voice yet"));
+      }
+      body.appendChild(head);
+      var box = make("textarea");
+      box.value = s.narration;
+      box.maxLength = 1200;
+      box.setAttribute("aria-label", "Narration for scene " + s.n);
+      body.appendChild(box);
+      if (s.audio_url) {
+        var au = make("audio");
+        au.controls = true;
+        au.preload = "none";
+        au.src = s.audio_url;
+        body.appendChild(au);
+      }
+      if (s.issues.length) {
+        var ul = make("ul", "issues");
+        s.issues.forEach(function (i) {
+          var bits = [];
+          if (i.numbers.length) { bits.push("number: " + i.numbers.join(", ")); }
+          if (i.names.length) { bits.push("name: " + i.names.join(", ")); }
+          ul.appendChild(make("li", "", "\u201c" + i.sentence + "\u201d is not backed by the facts (" + bits.join("; ") + ")"));
+        });
+        body.appendChild(ul);
+      }
+      var srow = make("div", "srow");
+      var save = make("button", "ghost small", "Save scene");
+      save.type = "button";
+      save.disabled = !v.available;
+      save.addEventListener("click", function () {
+        vact({ action: "save_scene", n: s.n, narration: box.value }, "Saving and checking...");
+      });
+      srow.appendChild(save);
+      body.appendChild(srow);
+      row.appendChild(body);
+      holder.appendChild(row);
+    });
+
+    var check = $("v-check");
+    check.textContent = v.claim_check || "";
+    check.hidden = !v.claim_check;
+
+    var a = v.actions;
+    $("v-generate").disabled = !a.generate.enabled;
+    $("v-generate-text").textContent = a.generate.label;
+    $("v-approve").disabled = !a.approve_script.enabled;
+    $("v-reopen").disabled = !a.reopen.enabled;
+    $("v-voice").disabled = !a.make_voice.enabled;
+    $("v-voice-text").textContent = a.make_voice.label;
+    $("v-build").disabled = !a.build_video.enabled;
+    $("v-build-text").textContent = a.build_video.label;
+    var showStages = v.status === "script_approved" || v.status === "video_ready" || v.status === "voicing" || v.status === "building";
+    $("v-voice").hidden = !showStages;
+    $("v-build").hidden = !showStages;
+    $("v-reopen").hidden = !(v.status === "script_approved" || v.status === "video_ready");
+    $("v-approve").hidden = v.status !== "script_review";
+    if (v.status !== "generating" && v.status !== "voicing" && v.status !== "building" && /^(Building|Making|Writing|Starting)/.test($("v-flash").textContent)) { vflash("", false); }
+    var player = $("v-player");
+    player.hidden = !v.video;
+    if (v.video) {
+      if ($("v-video").getAttribute("data-src") !== v.video.url) {
+        $("v-video").src = v.video.url;
+        $("v-video").setAttribute("data-src", v.video.url);
+      }
+      $("v-dl").href = v.video.download_url;
+      $("v-vinfo").textContent = (v.video.seconds || "?") + " seconds, " + v.video.megabytes + " MB, 1280x720" + (v.video.presenter ? ", presenter: " + v.video.presenter : "");
+    } else {
+      $("v-video").removeAttribute("src");
+      $("v-video").removeAttribute("data-src");
+    }
+    var done = v.status === "video_ready" && v.video;
+    $("v-vapprove").hidden = !done || v.video.approved;
+    $("v-vpublish").hidden = !done || !v.video.approved;
+    $("v-vapprove").disabled = !a.approve_video.enabled;
+    $("v-vpublish").disabled = !a.publish_video.enabled;
+    $("v-vpublish-text").textContent = a.publish_video.label;
+    var qa = $("v-qa");
+    qa.textContent = "";
+    var pub = $("v-pub");
+    pub.textContent = "";
+    pub.hidden = true;
+    if (done) {
+      (v.video.qa || []).forEach(function (c) {
+        var row = document.createElement("div");
+        row.className = "qa-row" + (c.ok ? "" : (c.blocking ? " bad" : " warn"));
+        var b = document.createElement("b");
+        b.textContent = (c.ok ? "OK  " : (c.blocking ? "Problem  " : "Check  ")) + c.name;
+        var n = document.createElement("span");
+        n.textContent = c.note;
+        row.appendChild(b);
+        row.appendChild(n);
+        qa.appendChild(row);
+      });
+      if ($("v-thumb").getAttribute("data-src") !== v.video.thumb_url) {
+        $("v-thumb").src = v.video.thumb_url;
+        $("v-thumb").setAttribute("data-src", v.video.thumb_url);
+      }
+      pub.textContent = v.video.published ? "Published: the video, thumbnail, subtitles and SEO data are inside the blog package." : (v.video.approved ? "Approved. Press Publish video to add it to the blog package." : "");
+      if (v.video.published && v.video.page_url) {
+        var open = document.createElement("a");
+        open.href = v.video.page_url;
+        open.target = "_blank";
+        open.rel = "noopener";
+        open.textContent = " Open the published page";
+        pub.appendChild(open);
+        var link = document.createElement("a");
+        link.href = v.video.package_url;
+        link.textContent = " | Download package";
+        pub.appendChild(link);
+        var where = document.createElement("div");
+        where.textContent = "Files are saved in: " + v.video.folder;
+        pub.appendChild(where);
+      }
+      pub.hidden = !pub.firstChild;
+    }
+    var hints = [a.generate.hint, a.approve_script.hint].filter(function (h) { return h; });
+    if (showStages) { hints = [a.make_voice.hint, a.build_video.hint].filter(function (h) { return h; }); }
+    var hint = $("v-hint");
+    hint.textContent = hints.join(" ");
+    hint.hidden = !hints.length;
+    $("video").hidden = false;
+
+    clearTimeout(videoTimer);
+    if (v.status === "generating" || v.status === "voicing" || v.status === "building") {
+      videoTimer = setTimeout(function () { loadVideo(videoFor); }, 3000);
+    }
+  }
+
+  function loadVideo(jobId) {
+    videoFor = jobId;
+    clearTimeout(videoTimer);
+    request("/api/blogs/" + encodeURIComponent(jobId) + "/video").then(function (v) {
+      if (videoFor === jobId) { renderVideo(v); }
+    }).catch(function (err) { vflash(err.message, true); $("video").hidden = false; });
+  }
+
+  function vact(body, workingText) {
+    if (videoFor === null) { return; }
+    vflash(workingText || "Working...", false);
+    request("/api/blogs/" + videoFor + "/video/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+      body: JSON.stringify(body)
+    }).then(function (data) {
+      renderVideo(data.video);
+      vflash(data.message, false);
+    }).catch(function (err) { vflash(err.message, true); });
+  }
+
+  $("v-generate").addEventListener("click", function () {
+    if ($("v-scenes").children.length && !confirm("Write the script again? Your edits to this script will be replaced.")) { return; }
+    vact({ action: "generate" }, "Starting...");
+  });
+  $("v-pnew").addEventListener("click", function () { vact({ action: "new_presenter" }, "Drawing a new presenter. This can take a minute..."); });
+  $("v-voice").addEventListener("click", function () { vact({ action: "make_voice" }, "Starting the voice..."); });
+  $("v-build").addEventListener("click", function () { vact({ action: "build_video" }, "Starting the build..."); });
+  $("v-vapprove").addEventListener("click", function () { vact({ action: "approve_video" }, "Approving the video..."); });
+  $("v-vpublish").addEventListener("click", function () { vact({ action: "publish_video" }, "Publishing the video..."); });
+  $("v-approve").addEventListener("click", function () { vact({ action: "approve_script" }, "Approving..."); });
+  $("v-reopen").addEventListener("click", function () { vact({ action: "reopen" }, "Reopening..."); });
 
   // ---------- Actions (the server decides what is allowed) ----------
   function act(body, workingText) {

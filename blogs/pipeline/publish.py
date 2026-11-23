@@ -45,7 +45,7 @@ figcaption{{font-size:.85rem;color:#666}}
 <article>
 <h1>{title}</h1>
 <p class="meta">{reading} min read</p>
-{hero}{body}
+{hero}{video}{body}
 </article>
 </body>
 </html>
@@ -66,6 +66,67 @@ def _insert_after_heading(body_html, heading, figure):
     return body_html, False
 
 
+
+
+def _vtt_time(x):
+    h, rest = divmod(max(0.0, x), 3600)
+    m, s = divmod(rest, 60)
+    return f"{int(h):02d}:{int(m):02d}:{s:06.3f}"
+
+
+def _iso_duration(seconds):
+    s = int(round(seconds))
+    return "PT" + (f"{s // 3600}H" if s >= 3600 else "") + f"{s % 3600 // 60}M{s % 60}S"
+
+
+def _video_extras(job, blog, out_dir, site, slug, keywords, published):
+    """Copy the approved video, thumbnail and subtitles into the package. None when there is no published video."""
+    from blogs.models import Video
+    from blogs.video import assemble, thumbnail
+    video = Video.objects.filter(job=job, status=Video.Status.VIDEO_READY).first()
+    render = (video.render or {}) if video else {}
+    if not render.get("published"):
+        return None
+    source = assemble.video_path(job, render.get("file"))
+    if not source.exists():
+        return None
+    folder = out_dir / "video"
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    shutil.copyfile(source, folder / "video.mp4")
+    thumbnail.make(job, blog.title, folder / "thumbnail.jpg")
+
+    cues, offset, lines = [], 0.0, []
+    scene_seconds = render.get("scene_seconds") or []
+    for i, s in enumerate(video.script.get("scenes", [])):
+        audio = s.get("audio") or {}
+        total = scene_seconds[i] if i < len(scene_seconds) else float(audio.get("seconds") or 0) + assemble.TAIL
+        for c in assemble.caption_chunks(audio.get("sentences", []), total):
+            cues.append(f"{len(cues) + 1}\n{_vtt_time(offset + c['start'])} --> {_vtt_time(offset + c['end'])}\n{c['text']}\n")
+        lines.append(s.get("narration", ""))
+        offset += total
+    (folder / "captions.vtt").write_text("WEBVTT\n\n" + "\n".join(cues), encoding="utf-8")
+    (folder / "transcript.txt").write_text("\n\n".join(lines) + "\n", encoding="utf-8")
+
+    seconds = float(render.get("seconds") or offset)
+    base = f"{site}/{slug}/video" if site else "video"
+    info = {
+        "title": blog.title, "description": blog.meta_description, "tags": keywords,
+        "duration_seconds": round(seconds), "upload_date": published.date().isoformat(),
+        "video_file": "video/video.mp4", "thumbnail": "video/thumbnail.jpg", "captions": "video/captions.vtt",
+        "transcript": "video/transcript.txt",
+    }
+    (folder / "video.json").write_text(json.dumps(info, indent=2, ensure_ascii=False), encoding="utf-8")
+    jsonld = {"@type": "VideoObject", "name": blog.title, "description": blog.meta_description,
+              "thumbnailUrl": f"{base}/thumbnail.jpg", "contentUrl": f"{base}/video.mp4",
+              "uploadDate": info["upload_date"], "duration": _iso_duration(seconds)}
+    html_block = ('<section class="video"><h2>Watch the video</h2>'
+                  '<video controls preload="metadata" poster="video/thumbnail.jpg" style="width:100%;border-radius:6px;background:#000">'
+                  '<source src="video/video.mp4" type="video/mp4">'
+                  '<track kind="captions" src="video/captions.vtt" srclang="en" label="English" default>'
+                  '</video></section>\n')
+    return {"info": info, "jsonld": jsonld, "html": html_block, "thumb": f"{base}/thumbnail.jpg"}
 
 
 class PublishError(Exception):
@@ -136,28 +197,38 @@ def build_package(job, blog, site_url=None, author=None):
         "author": {"@type": "Person", "name": author} if author else None,
     }
     jsonld = {k: v for k, v in jsonld.items() if v}
+    keywords = []
+    topic = job.stages.filter(stage_name="topic", status="done").first()
+    plan = job.stages.filter(stage_name="plan", status="done").first()
+    for k in [topic.output.get("subject") if topic else "", *((plan.output.get("items") or [])[:5] if plan else [])]:
+        if k and k.lower() not in [x.lower() for x in keywords]:
+            keywords.append(k)
+    video_extra = None
+    try:
+        video_extra = _video_extras(job, blog, out_dir, site, slug, keywords, published)
+    except Exception as e:  # the blog must still publish; the person is told
+        warnings.append(f"The video was left out of the package: {e}")
+        shutil.rmtree(out_dir / "video", ignore_errors=True)
+    if not video_extra:
+        shutil.rmtree(out_dir / "video", ignore_errors=True)     # a video that is no longer approved must not stay in the package
+    else:
+        jsonld["video"] = video_extra["jsonld"]
 
     page = PAGE.format(
         title=html.escape(blog.title), description=html.escape(blog.meta_description, quote=True),
         canonical=f'<link rel="canonical" href="{html.escape(canonical_url)}">\n' if canonical_url else "",
         og_image=f'<meta property="og:image" content="{html.escape(hero_url)}">\n' if hero_url else "",
         jsonld=json.dumps(jsonld).replace("</", "<\\/"), reading=reading,
-        hero=_figure(hero) if hero else "", body=body_html,
+        hero=_figure(hero) if hero else "", video=video_extra["html"] if video_extra else "", body=body_html,
     )
     (out_dir / "index.html").write_text(page, encoding="utf-8")
     (out_dir / "blog.md").write_text(f"# {blog.title}\n\n{blog.content}\n", encoding="utf-8")
 
-    topic = job.stages.filter(stage_name="topic", status="done").first()
-    plan = job.stages.filter(stage_name="plan", status="done").first()
-    keywords = []
-    for k in [topic.output.get("subject") if topic else "", *((plan.output.get("items") or [])[:5] if plan else [])]:
-        if k and k.lower() not in [x.lower() for x in keywords]:
-            keywords.append(k)
     seo = {
         "title": blog.title, "slug": slug, "meta_description": blog.meta_description,
         "keywords": keywords, "word_count": words, "reading_minutes": reading,
         "canonical": canonical_url, "overlap_with_sources_percent": blog.plagiarism_score,
-        "title_length_ok": len(blog.title) <= 60, "meta_length_ok": 50 <= len(blog.meta_description) <= 160,
+        "has_video": bool(video_extra), "title_length_ok": len(blog.title) <= 60, "meta_length_ok": 50 <= len(blog.meta_description) <= 160,
     }
     (out_dir / "seo.json").write_text(json.dumps(seo, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -170,7 +241,7 @@ def build_package(job, blog, site_url=None, author=None):
         warnings.append("The title is over 60 characters; search results may cut it.")
     if not seo["meta_length_ok"]:
         warnings.append("The meta description should be 50 to 160 characters.")
-    return {"dir": out_dir, "slug": slug, "pictures": len(images), "warnings": warnings}
+    return {"dir": out_dir, "slug": slug, "pictures": len(images), "warnings": warnings, "video": bool(video_extra)}
 
 
 def package_zip(blog):
