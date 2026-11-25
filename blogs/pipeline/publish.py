@@ -14,6 +14,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from blogs.models import ImageAsset
+from blogs.pipeline import languages
 
 try:
     import nh3
@@ -21,7 +22,7 @@ except ImportError:  # the page is still safe: raw HTML in the text is escaped i
     nh3 = None
 
 PAGE = """<!DOCTYPE html>
-<html lang="en">
+<html lang="{lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -124,7 +125,7 @@ def _video_extras(job, blog, out_dir, site, slug, keywords, published):
     html_block = ('<section class="video"><h2>Watch the video</h2>'
                   '<video controls preload="metadata" poster="video/thumbnail.jpg" style="width:100%;border-radius:6px;background:#000">'
                   '<source src="video/video.mp4" type="video/mp4">'
-                  '<track kind="captions" src="video/captions.vtt" srclang="en" label="English" default>'
+                  f'<track kind="captions" src="video/captions.vtt" srclang="{languages.html_code(job.language)}" label="{html.escape(languages.info(job.language)["native"])}" default>'
                   '</video></section>\n')
     return {"info": info, "jsonld": jsonld, "html": html_block, "thumb": f"{base}/thumbnail.jpg"}
 
@@ -218,7 +219,7 @@ def build_package(job, blog, site_url=None, author=None):
         title=html.escape(blog.title), description=html.escape(blog.meta_description, quote=True),
         canonical=f'<link rel="canonical" href="{html.escape(canonical_url)}">\n' if canonical_url else "",
         og_image=f'<meta property="og:image" content="{html.escape(hero_url)}">\n' if hero_url else "",
-        jsonld=json.dumps(jsonld).replace("</", "<\\/"), reading=reading,
+        jsonld=json.dumps(jsonld).replace("</", "<\\/"), reading=reading, lang=languages.html_code(job.language),
         hero=_figure(hero) if hero else "", video=video_extra["html"] if video_extra else "", body=body_html,
     )
     (out_dir / "index.html").write_text(page, encoding="utf-8")

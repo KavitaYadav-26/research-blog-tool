@@ -11,7 +11,7 @@ import re
 from django.conf import settings
 
 from blogs.models import Claim, StageOutput
-from blogs.pipeline import prompts
+from blogs.pipeline import languages, prompts
 from blogs.pipeline.stages import images as img
 from blogs.pipeline.stages.fact_check import SAFE_TERMS, SENTENCE_SPLIT, _capitalised_names, _tokens
 from blogs.pipeline.utils import PipelineError, ask
@@ -60,7 +60,7 @@ def clean(text):
 
 def write_scene(job, kind, heading, points, claims):
     facts = "\n".join(f"- {c.text}" + (f" (date: {c.event_date})" if c.event_date else "") for c in claims)
-    prompt = prompts.video_scene_prompt(job.topic, kind, heading, points, facts, settings.VIDEO_WORDS_PER_SCENE)
+    prompt = prompts.video_scene_prompt(job.topic, kind, heading, points, facts, settings.VIDEO_WORDS_PER_SCENE, job.language)
     narration, issues = "", []
     for _ in range(1 + max(0, settings.VIDEO_MAX_RETRIES)):
         narration = clean(ask(prompt))
@@ -85,6 +85,7 @@ def _slots(job):
 def build_scenes(job):
     row = StageOutput.objects.filter(job=job, stage_name="outline").first()
     outline = row.output if row else None
+    lab = languages.labels(job.language, outline)
     if not outline or not outline.get("sections"):
         raise PipelineError("The blog has no outline to make a script from.")
     ids = [i for s in outline["sections"] for i in s["claim_ids"]]
@@ -104,7 +105,7 @@ def build_scenes(job):
         logger.info("Job %s: writing script scene %s (%s)", job.pk, n, kind)
         narration, issues = write_scene(job, kind, heading, points, claims)
         scenes.append({
-            "n": n, "kind": kind, "heading": heading or {"intro": "Introduction", "outro": "Conclusion"}[kind],
+            "n": n, "kind": kind, "heading": heading or lab["intro" if kind == "intro" else "conclusion"],
             "narration": narration, "claim_ids": [c.id for c in claims], "image_slot": slot, "issues": issues,
         })
     return scenes

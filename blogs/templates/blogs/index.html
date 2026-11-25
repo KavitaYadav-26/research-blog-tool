@@ -242,6 +242,12 @@
   .scene audio { width: 100%; height: 36px; margin-top: 8px; }
   .scene .vstate { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
   .scene .vstate.ready { background: var(--ok-soft); color: var(--ok); }
+  .langsel { min-width: 190px; padding: 10px 12px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
+  .voicepick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; margin: 4px 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); font-size: 14px; }
+  .voicepick > b { color: var(--ink); }
+  .voicepick label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--ink); }
+  .voicepick label small { color: var(--muted); font-size: 12px; }
+  .voicepick input:disabled + span { opacity: .55; }
   .presenter { display: flex; align-items: center; gap: 14px; margin: 4px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
   .presenter img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 2px solid var(--accent, #c2410c); flex: none; background: var(--line); }
   .presenter .ptext { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); }
@@ -315,6 +321,14 @@
               <input type="radio" name="length" id="len-long" value="long">
               <label for="len-long">Long <small>~1200 words</small></label>
             </div>
+          </fieldset>
+          <fieldset>
+            <legend>Language</legend>
+            <input id="language" class="langsel" type="text" list="language-list" maxlength="40" value="English" autocomplete="off"
+                   placeholder="Any language, e.g. Hindi, French" aria-label="Language of the blog and its video">
+            <datalist id="language-list">
+              {% for code, native, name in languages %}<option value="{{ name }}"{% if native != name %} label="{{ native }}"{% endif %}></option>{% endfor %}
+            </datalist>
           </fieldset>
           <button id="go" type="submit" class="primary"><svg class="i"><use href="#i-wand"/></svg><span id="go-text">Generate Blog</span><svg class="i"><use href="#i-arrow"/></svg></button>
         </div>
@@ -394,6 +408,12 @@
         </div>
         <div id="v-flash" class="flash" role="status" hidden></div>
         <p id="v-note" class="hint" style="margin-top:0"></p>
+        <div id="v-voicepick" class="voicepick" hidden role="radiogroup" aria-label="Voice of the video">
+          <b>Voice</b>
+          <label><input type="radio" name="v-gender" value="female"><span>Female <small id="v-vname-female"></small></span></label>
+          <label><input type="radio" name="v-gender" value="male"><span>Male <small id="v-vname-male"></small></span></label>
+          <span id="v-vhelp" class="hint" style="margin:0"></span>
+        </div>
         <div id="v-presenter" class="presenter" hidden>
           <img id="v-pimg" alt="" hidden>
           <div class="ptext"><b id="v-ptitle"></b><span id="v-pnote"></span></div>
@@ -835,6 +855,18 @@
     }
     if (v.error && v.status !== "failed") { note.textContent += " Problem: " + v.error; }
 
+    var vp = $("v-voicepick");
+    vp.hidden = !(v.available && v.scenes.length);
+    var vbusy = v.status === "generating" || v.status === "voicing" || v.status === "building";
+    v.voice.options.forEach(function (o) {
+      $("v-vname-" + o.value).textContent = o.name ? "(" + o.name.replace(/Neural$/, "") + ")" : "(no voice for this language)";
+    });
+    Array.prototype.forEach.call(vp.querySelectorAll("input[name=v-gender]"), function (r) {
+      r.checked = r.value === v.voice.gender;
+      r.disabled = vbusy || !v.voice.can_change;
+    });
+    $("v-vhelp").textContent = "The presenter in the video matches the voice.";
+
     var pr = v.presenter;
     $("v-presenter").hidden = !(v.available && v.scenes.length);
     $("v-ptitle").textContent = pr.label;
@@ -1015,6 +1047,16 @@
     if ($("v-scenes").children.length && !confirm("Write the script again? Your edits to this script will be replaced.")) { return; }
     vact({ action: "generate" }, "Starting...");
   });
+  Array.prototype.forEach.call(document.querySelectorAll("input[name=v-gender]"), function (r) {
+    r.addEventListener("change", function () {
+      var had = $("v-scenes").querySelector(".vstate.ready") !== null || !$("v-player").hidden;
+      if (had && !confirm("Change the voice? The recorded voice and the built video will have to be made again.")) {
+        loadVideo(videoFor);
+        return;
+      }
+      vact({ action: "set_voice", gender: r.value }, "Changing the voice...");
+    });
+  });
   $("v-pnew").addEventListener("click", function () { vact({ action: "new_presenter" }, "Drawing a new presenter. This can take a minute..."); });
   $("v-voice").addEventListener("click", function () { vact({ action: "make_voice" }, "Starting the voice..."); });
   $("v-build").addEventListener("click", function () { vact({ action: "build_video" }, "Starting the build..."); });
@@ -1173,6 +1215,7 @@
     var topic = $("topic").value.trim();
     if (!topic) { return; }
     var length = document.querySelector('input[name="length"]:checked').value;
+    var language = $("language").value.trim() || "English";
 
     showError("");
     $("result").hidden = true;
@@ -1180,7 +1223,7 @@
     $("go-text").textContent = "Generating...";
     logged = 0;
     $("log").textContent = "";
-    logLine("Started: " + topic + " (" + length + ")");
+    logLine("Started: " + topic + " (" + length + ", " + language + ")");
     renderSteps(["Starting"], true);
     $("progress").open = true;
     startClock();
@@ -1188,7 +1231,7 @@
     request("/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
-      body: JSON.stringify({ topic: topic, length: length })
+      body: JSON.stringify({ topic: topic, length: length, language: language })
     }).then(function (data) {
       poll(data.job_id);
     }).catch(function (err) { fail(err.message); });

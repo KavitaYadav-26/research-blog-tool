@@ -11,6 +11,7 @@ import logging
 import re
 
 from blogs.models import Blog, Claim, Source
+from blogs.pipeline import languages
 from blogs.pipeline.prompts import STYLE_BANNED
 from blogs.pipeline.verify import numbers_in
 
@@ -82,7 +83,7 @@ def _capitalised_names(sentence):
     return names
 
 
-def _check_part(heading, text, claims, base_tokens, base_numbers, source_shingles, extra_tokens=()):
+def _check_part(heading, text, claims, base_tokens, base_numbers, source_shingles, extra_tokens=(), intro_label="Introduction"):
     allowed_tokens = set(base_tokens) | set(extra_tokens) | SAFE_TERMS | _tokens(heading)
     allowed_numbers = set(base_numbers) | numbers_in(heading)
     for c in claims:
@@ -110,7 +111,7 @@ def _check_part(heading, text, claims, base_tokens, base_numbers, source_shingle
             if pct > MAX_PARAGRAPH_OVERLAP:
                 paragraphs.append({"overlap_percent": round(pct, 1), "paragraph": para.strip()[:200]})
     return {
-        "heading": heading or "Introduction",
+        "heading": heading or intro_label,
         "flagged_sentences": flagged,
         "unsupported_numbers": sorted(bad_numbers),
         "unsupported_names": sorted(bad_names),
@@ -126,6 +127,7 @@ def run(job, ctx):
         raise _error("There is no written blog to check.")
 
     outline = ctx["outline"]
+    lab = languages.labels(job.language, outline)
     by_heading = {s["heading"].strip().lower(): s["claim_ids"] for s in outline["sections"]}
     all_ids = sorted({i for ids in by_heading.values() for i in ids})
     claims = {c.id: c for c in Claim.objects.filter(pk__in=all_ids)}
@@ -145,7 +147,7 @@ def run(job, ctx):
     sections, claim_issues = [], []
     checked_text = []
     for heading, text in _split_parts(blog.content):
-        if heading.strip().lower() == "sources":
+        if heading.strip().lower() in languages.sources_headings(lab):
             continue
         checked_text.append(text)
         ids = by_heading.get(heading.strip().lower(), [])
@@ -161,7 +163,8 @@ def run(job, ctx):
                     "problem": "claim is no longer verified" if not c.verified else "claim has a source conflict",
                 })
         sections.append(_check_part(heading, text, rows, base_tokens, base_numbers, source_shingles,
-                                    all_claim_tokens if summary_part else ()))
+                                    all_claim_tokens if summary_part else (),
+                                    intro_label=lab["intro"]))
 
     total = sum(s["shingles"] for s in sections)
     matched = sum(s["matched"] for s in sections)
@@ -180,6 +183,8 @@ def run(job, ctx):
 
     return {
         "verdict": verdict,
+        "language": languages.clean(job.language),
+        "names_checked": languages.is_english(job.language),   # names are found by their capital letters: only possible in Latin script
         "plagiarism_percent": percent,
         "sources_checked": Source.objects.filter(job=job).count(),
         "issues_total": issues,

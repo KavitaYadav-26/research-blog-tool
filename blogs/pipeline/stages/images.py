@@ -18,8 +18,9 @@ from blogs.pipeline.utils import PipelineError, ask_json
 
 logger = logging.getLogger(__name__)
 
+from blogs.pipeline import languages  # noqa: E402
+
 STAGE = "images"
-SKIP_HEADINGS = {"conclusion", "sources"}
 # Used to make a regenerated picture different from the one before it.
 VARIATIONS = ["", "from a different angle", "wide composition", "at golden hour",
               "at dusk with warm lamp light", "seen from far away"]
@@ -155,7 +156,7 @@ def run(job, ctx):
     if not blog or not blog.content.strip():
         raise PipelineError("There is no written blog to illustrate.")
 
-    sections = [(h, t) for h, t in _split_parts(blog.content) if h and h.strip().lower() not in SKIP_HEADINGS]
+    sections = [(h, t) for h, t in _split_parts(blog.content) if h and h.strip().lower() not in languages.skip_headings(languages.labels(job.language, ctx.get("outline")))]
     if not sections:
         raise PipelineError("The blog has no sections to illustrate.")
     sections_text = "\n\n".join(f"## {h}\n{_squeeze(t, 350)}" for h, t in sections)

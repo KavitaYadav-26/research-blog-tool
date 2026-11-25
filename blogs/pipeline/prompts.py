@@ -3,6 +3,8 @@
 The stages only fill in the variables. To change wording or queries, change it here.
 Query templates use {placeholders} that the stages fill with str.format().
 """
+from blogs.pipeline import languages as _lang  # noqa: E402
+
 
 LIST_DISCOVERY_QUERIES = ("{topic}", "{subject} most famous recommended")
 PERIOD_DISCOVERY_QUERIES = LIST_DISCOVERY_QUERIES + (
@@ -198,7 +200,7 @@ SOURCES:
 {sources_text}"""
 
 
-def outline_prompt(topic, subject, scope, objective, mode, list_type, facts_text, max_sections):
+def outline_prompt(topic, subject, scope, objective, mode, list_type, facts_text, max_sections, language="en"):
     if mode == "list" and list_type == "roundup":
         structure = (
             "This is a roundup. Write exactly one section per item, in the order the items are given "
@@ -225,7 +227,7 @@ Rules:
 - Do not add any fact, name, date or number that is not in the list.
 - "title": under 60 characters, clear and useful for search.
 - "meta_description": under 155 characters.
-- "intro_points" and "conclusion_points": one sentence each saying what that part covers. No new facts.
+- "intro_points" and "conclusion_points": one sentence each saying what that part covers. No new facts.{_lang.rule(language, outline=True)}
 
 Return ONLY JSON in this shape:
 {{"title": "...", "meta_description": "...", "intro_points": "...", "sections": [{{"heading": "...", "item": "item name or empty", "claim_ids": [12, 15]}}], "conclusion_points": "..."}}
@@ -243,7 +245,8 @@ STYLE_BANNED = [
 ]
 
 
-def write_section_prompt(topic, kind, heading, points, facts_text, words, other_headings=()):
+def write_section_prompt(topic, kind, heading, points, facts_text, words, other_headings=(), language="en"):
+    lname = "English" if _lang.is_english(language) else _lang.info(language)["name"]
     if kind == "section":
         others = "; ".join(h for h in other_headings if h != heading)
         avoid = f"\n- Other sections of this blog cover: {others}. Do not repeat what they cover." if others else ""
@@ -251,13 +254,13 @@ def write_section_prompt(topic, kind, heading, points, facts_text, words, other_
         body = f"""Write the section "{heading}" of the blog. About {words} words.
 
 Use ONLY the facts below. Each fact has an id.
-- Write natural, clear paragraphs in simple English. Do not copy wording from the facts.
+- Write natural, clear paragraphs in simple {lname}. Do not copy wording from the facts.
 - End EVERY paragraph with the ids of the facts used in it, in this exact form: [[c12,c15]]
 - Do not add any name, date, number, place or claim that is not in the facts.
 - Stories, legends and religious beliefs must be told as belief, for example "according to tradition" or "the legend says". Never state them as plain historical fact.
 - Do not define the subject again unless the heading is a definition. Go straight to what this section is about.
 - Never use these words or phrases: {banned}. Say things plainly instead.
-- Do not use numbered lists. Do not write a heading. Do not say "the facts" or "the sources".{avoid}
+- Do not use numbered lists. Do not write a heading. Do not say "the facts" or "the sources".{avoid}{_lang.rule(language)}
 
 FACTS:
 {facts_text}"""
@@ -270,7 +273,7 @@ What it should cover: {points}
 - You have no facts for this part. Do not state any fact: no places, communities, history, beliefs, names, dates or numbers.
 - Only tell the reader what this blog will cover (or, for a conclusion, remind them of what it covered) and invite them to read on.
 - Never use these words or phrases: {banned}.
-- Write in simple, clear English. Do not write a heading. Do not use [[ ]] markers."""
+- Write in simple, clear {lname}. Do not write a heading. Do not use [[ ]] markers.{_lang.rule(language)}"""
     return f"""You are writing one part of a fact-checked blog.
 Blog topic: "{topic}"
 {body}"""
@@ -323,7 +326,7 @@ BLOG SECTIONS:
 {sections_text}"""
 
 
-def video_scene_prompt(topic, kind, heading, points, facts_text, words):
+def video_scene_prompt(topic, kind, heading, points, facts_text, words, language="en"):
     if kind == "intro":
         job = f"Write the opening of the video: a short hook, then say what the video covers. Cover this: {points}"
     elif kind == "outro":
@@ -339,4 +342,4 @@ Rules:
 - Plain text only: no headings, no bullet points, no markdown, no emojis, no stage directions, no "Scene 1".
 - Do not add any fact, name, date or number that is not in the facts. {"Do not state any fact at all in this part." if not facts_text else ""}
 - Do not say "in this section" or "as mentioned above". Do not greet the viewer twice.
-- Write numbers so a voice can read them naturally.{facts}"""
+- Write numbers so a voice can read them naturally.{_lang.rule(language)}{facts}"""

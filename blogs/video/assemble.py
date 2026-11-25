@@ -21,6 +21,7 @@ from pathlib import Path
 
 from django.conf import settings
 
+from blogs.pipeline import languages
 from blogs.pipeline.stages import images as img
 from blogs.video import lipsync, presenter, voice
 from blogs.video import presenter as presenter_mod
@@ -32,7 +33,7 @@ TAIL = 0.4                  # seconds of silence after each scene
 CAPTION_WORDS = 12          # at most this many words on screen at once
 ZOOM = 0.10                 # the picture grows or shrinks by 10% during a scene
 SCENE_TIMEOUT = 600
-AVATAR_SIZE = 250           # width and height of the presenter in the corner, in pixels
+AVATAR_SIZE = int(os.environ.get("VIDEO_AVATAR_SIZE", "250") or 250)   # width and height of the presenter in the corner, in pixels
 MARGIN = 28
 
 
@@ -74,12 +75,12 @@ def _remove_old_videos(job, keep):
                 pass
 
 
-def voice_state(job, scene):
-    """'ready', 'missing' (never recorded) or 'outdated' (text changed after recording)."""
+def voice_state(job, scene, gender=None):
+    """'ready', 'missing' (never recorded) or 'outdated' (text or the chosen voice changed after recording)."""
     audio = scene.get("audio")
     if not audio or not (voice.voice_dir(job) / audio.get("file", "?")).exists():
         return "missing"
-    return "ready" if audio.get("digest") == voice._digest(voice.speakable(scene["narration"])) else "outdated"
+    return "ready" if audio.get("digest") == voice._digest(voice.speakable(scene["narration"], job.language), gender or voice.gender_of(job), job.language) else "outdated"
 
 
 # ---------- subtitles ----------
@@ -133,8 +134,73 @@ def caption_chunks(sentences, total):
     return chunks
 
 
-def _font(size):
+COMPLEX_SCRIPTS = {"DEVANAGARI", "GUJARATI", "BENGALI", "TAMIL", "TELUGU", "KANNADA", "MALAYALAM", "GURMUKHI", "ORIYA",
+                   "SINHALA", "THAI", "KHMER", "LAO", "MYANMAR", "TIBETAN", "ARABIC", "HEBREW", "SYRIAC", "THAANA"}
+_NIRMALA = ["Nirmala.ttf", "Nirmala.ttc", "NirmalaUI.ttf"]     # Windows: one font for all Indian scripts
+SCRIPT_FONTS = {   # script -> (system font files, name used by Noto Sans fonts)
+    "DEVANAGARI": (_NIRMALA, "Devanagari"), "GUJARATI": (_NIRMALA, "Gujarati"), "BENGALI": (_NIRMALA, "Bengali"),
+    "TAMIL": (_NIRMALA, "Tamil"), "TELUGU": (_NIRMALA, "Telugu"), "KANNADA": (_NIRMALA, "Kannada"),
+    "MALAYALAM": (_NIRMALA, "Malayalam"), "GURMUKHI": (_NIRMALA, "Gurmukhi"), "ORIYA": (_NIRMALA, "Oriya"),
+    "SINHALA": (_NIRMALA, "Sinhala"), "ARABIC": (["segoeui.ttf", "arial.ttf", "tahoma.ttf"], "Arabic"),
+    "HEBREW": (["segoeui.ttf", "arial.ttf"], "Hebrew"), "THAI": (["LeelawUI.ttf", "tahoma.ttf"], "Thai"),
+    "KHMER": (["LeelawUI.ttf", "KhmerUI.ttf"], "Khmer"), "LAO": (["LeelawUI.ttf", "LaoUI.ttf"], "Lao"),
+    "MYANMAR": (["mmrtext.ttf"], "Myanmar"), "CJK": (["msyh.ttc", "YuGothM.ttc", "meiryo.ttc", "simsun.ttc"], "CJK"),
+    "HANGUL": (["malgun.ttf"], "CJK"),
+}
+PLAIN_SCRIPTS = {"LATIN", "CYRILLIC", "GREEK"}                  # the normal fonts below already have these letters
+NO_SPACE_SCRIPTS = {"CJK", "THAI", "KHMER", "LAO", "MYANMAR"}   # words are not separated by spaces: wrap by letters
+
+
+def complex_text_ok():
+    """True when Pillow can shape complex scripts (letters joined and reordered correctly). That needs libraqm."""
+    try:
+        from PIL import features
+        return bool(features.check("raqm"))
+    except Exception:
+        return False
+
+
+def needs_shaping(text):
+    return languages.script_of(text) in COMPLEX_SCRIPTS
+
+
+def _script_fonts(script):
+    """Font files that hold the letters of this script: the project's fonts/ folder first, then the system."""
+    system, noto = SCRIPT_FONTS.get(script, ([], script.title()))
+    names = []
+    folder = settings.BASE_DIR / "fonts"
+    if folder.is_dir():
+        keys = {script.lower(), noto.lower()}
+        found = [p for p in folder.iterdir() if p.suffix.lower() in (".ttf", ".otf", ".ttc")
+                 and any(k in p.name.lower() for k in keys)]
+        names += [str(p) for p in sorted(found, key=lambda p: ("regular" not in p.name.lower(), p.name))]
+    custom = os.environ.get("VIDEO_FONT_FILE", "").strip().strip('"')   # one font file for every language, if you prefer
+    if custom:
+        names.append(custom)
+    names += system
+    names += [f"NotoSans{noto}-Regular.ttf", f"NotoSerif{noto}-Regular.ttf", f"NotoSans{noto}UI-Regular.ttf"]
+    if noto == "CJK":
+        names += ["NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.otf", "NotoSansJP-Regular.otf", "NotoSansKR-Regular.otf"]
+    if script == "DEVANAGARI":
+        names += ["Mukta-Regular.ttf", "Lohit-Devanagari.ttf"]
+    return names
+
+
+def _font(size, text=""):
+    """The font for this text. It is chosen from the letters of the text, so any language works if a font for it exists."""
     from PIL import ImageFont
+    script = languages.script_of(text) if text else "LATIN"
+    if script not in PLAIN_SCRIPTS:
+        kind = {"layout_engine": ImageFont.Layout.RAQM} if (script in COMPLEX_SCRIPTS and complex_text_ok()) else {}
+        for name in _script_fonts(script):
+            try:
+                return ImageFont.truetype(name, size, **kind)
+            except OSError:
+                continue
+        noto = SCRIPT_FONTS.get(script, ([], script.title()))[1]
+        raise AssemblyError(
+            f"No font with {script.title()} letters was found for the subtitles. Download Noto Sans {noto} "
+            f"(for example NotoSans{noto}-Regular.ttf) from fonts.google.com and put it in the 'fonts' folder of the project.")
     for name in ("segoeui.ttf", "arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "NotoSans-Regular.ttf"):
         try:
             return ImageFont.truetype(name, size)
@@ -146,14 +212,17 @@ def _font(size):
         return ImageFont.load_default()
 
 
-def caption_png(text, path):
+def caption_png(text, path, language=None):
     """A transparent picture holding one caption (white text on a dark rounded box)."""
     from PIL import Image, ImageDraw
-    font = _font(36)
+    font = _font(36, text)
     probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines, line = [], ""
-    for word in text.split():
-        trial = (line + " " + word).strip()
+    words, glue = text.split(), " "
+    if languages.script_of(text) in NO_SPACE_SCRIPTS or (len(words) < 3 and len(text) > 25):
+        words, glue = list(text.replace(" ", "")), ""      # no spaces between words: wrap letter by letter
+    for word in words:
+        trial = (line + glue + word).strip()
         if probe.textlength(trial, font=font) > W - 220 and line:
             lines.append(line)
             line = word
@@ -226,15 +295,15 @@ def _draw_presenter(mouth, eyes_open):
     return out.resize((AVATAR_SIZE, AVATAR_SIZE), Image.LANCZOS)
 
 
-def make_sprites(work):
+def make_sprites(work, gender="female"):
     """(sprites, label). sprites is {(mouth step, eyes open): png path} or None when the presenter is off."""
     if presenter.mode() == "off":
         return None, "off"
     note = ""
     if presenter.mode() == "portrait":
         try:
-            portrait = presenter.ensure_portrait()
-            return presenter.photo_sprites(portrait, work, AVATAR_SIZE), ("your photo" if presenter.source() == "photo" else "AI made")
+            portrait = presenter.ensure_portrait(gender)
+            return presenter.photo_sprites(portrait, work, AVATAR_SIZE, gender), ("your photo" if presenter.source(gender) == "photo" else "AI made")
         except Exception as e:           # the presenter must never stop the video
             logger.exception("The portrait presenter failed, using the cartoon instead")
             note = f" (the portrait failed: {str(e)[:120]})"
@@ -332,7 +401,7 @@ def _prepare_image(src, dst):
         ImageOps.fit(im.convert("RGB"), (W, H), Image.LANCZOS).save(dst, "JPEG", quality=92)
 
 
-def _scene_clip(exe, image, audio, seconds, chunks, index, out, work, zoom=True, presenter=None):
+def _scene_clip(exe, image, audio, seconds, chunks, index, out, work, zoom=True, presenter=None, language=None):
     # Slow zoom: the picture is scaled a little bigger (or smaller) every frame, then cut to the frame size.
     # This is much faster than ffmpeg's zoompan filter and looks the same.
     if zoom:
@@ -359,7 +428,7 @@ def _scene_clip(exe, image, audio, seconds, chunks, index, out, work, zoom=True,
         last, first_caption = "vp", 3
     for k, c in enumerate(chunks, 1):
         png = work / f"cap-{index}-{k}.png"
-        h = caption_png(c["text"], png)
+        h = caption_png(c["text"], png, language)
         cmd += ["-i", str(png)]
         graph.append(f"[{last}][{k + first_caption - 1}:v]overlay=x=0:y={H - h - 34}:enable='between(t,{c['start']:.2f},{c['end']:.2f})'[v{k}]")
         last = f"v{k}"
@@ -373,10 +442,10 @@ def _scene_clip(exe, image, audio, seconds, chunks, index, out, work, zoom=True,
     except AssemblyError as first_error:
         if zoom:
             logger.warning("Scene %s failed (%s). Trying a still picture.", index + 1, first_error)
-            _scene_clip(exe, image, audio, seconds, chunks, index, out, work, zoom=False, presenter=presenter)
+            _scene_clip(exe, image, audio, seconds, chunks, index, out, work, zoom=False, presenter=presenter, language=language)
         elif presenter:
             logger.warning("Scene %s failed (%s). Trying without the presenter.", index + 1, first_error)
-            _scene_clip(exe, image, audio, seconds, chunks, index, out, work, zoom=False, presenter=None)
+            _scene_clip(exe, image, audio, seconds, chunks, index, out, work, zoom=False, presenter=None, language=language)
         else:
             raise
 
@@ -402,8 +471,9 @@ def build(job, scenes, progress=None):
     except ImportError:
         raise AssemblyError("Pillow is missing. Run: pip install pillow") from None
     exe = ffmpeg_exe()
+    gender = voice.gender_of(job)
     for s in scenes:
-        if voice_state(job, s) != "ready":
+        if voice_state(job, s, gender) != "ready":
             raise AssemblyError(f"Scene {s['n']} has no up-to-date voice. Make the voice first.")
     by_slot, fallback = _pictures(job)
 
@@ -415,9 +485,9 @@ def build(job, scenes, progress=None):
         sprites, presenter_label = None, "off"
         portrait, real_sync, synced, unsynced = None, lipsync.enabled(), 0, 0
         try:
-            sprites, presenter_label = make_sprites(work)
+            sprites, presenter_label = make_sprites(work, gender)
             if real_sync and presenter_mod.mode() == "portrait":
-                portrait = presenter_mod.ensure_portrait()
+                portrait = presenter_mod.ensure_portrait(gender)
         except Exception:                           # the presenter is a bonus: never stop the video for it
             logger.exception("Job %s: could not make the presenter, building without it", job.pk)
         for i, s in enumerate(scenes):
@@ -448,7 +518,7 @@ def build(job, scenes, progress=None):
                 except Exception:
                     logger.exception("Job %s: presenter track for scene %s failed", job.pk, i + 1)
                     presenter = None
-            _scene_clip(exe, still, mp3, seconds, chunks, i, clip, work, presenter=presenter)
+            _scene_clip(exe, still, mp3, seconds, chunks, i, clip, work, presenter=presenter, language=job.language)
             clips.append(clip)
             scene_seconds.append(round(seconds, 2))
         if progress:

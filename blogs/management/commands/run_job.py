@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand, CommandError
 
 from blogs.models import Blog, BlogJob
+from blogs.pipeline import languages
 from blogs.pipeline.export import filename_for
 from blogs.pipeline.runner import run_pipeline
 
@@ -12,6 +13,7 @@ class Command(BaseCommand):
         parser.add_argument("job_id", nargs="?", type=int, help="Existing job to run or resume.")
         parser.add_argument("--topic", help="Create a new job for this topic and run it.")
         parser.add_argument("--length", choices=["short", "long"], default="short")
+        parser.add_argument("--language", default="en", help="Language code of the blog and video: en, hi, mr, gu ... (see LANGUAGES in settings).")
 
     def handle(self, *args, **options):
         out = self.stdout.write
@@ -21,7 +23,8 @@ class Command(BaseCommand):
             except BlogJob.DoesNotExist:
                 raise CommandError("Job not found.")
         elif options["topic"]:
-            job = BlogJob.objects.create(topic=options["topic"].strip(), length=options["length"])
+            job = BlogJob.objects.create(topic=options["topic"].strip(), length=options["length"],
+                                         language=languages.clean(options["language"]))
         else:
             raise CommandError("Give a job_id or --topic.")
 

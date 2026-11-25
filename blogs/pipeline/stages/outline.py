@@ -5,7 +5,7 @@ from django.conf import settings
 from django.utils.text import slugify
 
 from blogs.models import Claim
-from blogs.pipeline import prompts
+from blogs.pipeline import languages, prompts
 from blogs.pipeline.utils import PipelineError, ask_json
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,21 @@ def _unique_ints(raw, allowed, used):
     return out
 
 
+def _slug(data, title, job):
+    """The web address part. A non-English title has no usable letters, so the model gives English words for it."""
+    if languages.is_english(job.language):
+        return slugify(title)[:80]
+    return slugify(str(data.get("slug", "")))[:80] or f"blog-{job.pk}"
+
+
+def _labels(data, job):
+    """Introduction / Conclusion / Sources in this language, only for a language that has no ready-made headings."""
+    if languages.has_builtin_labels(job.language):
+        return {}
+    raw = data.get("labels") if isinstance(data.get("labels"), dict) else {}
+    return {k: languages._short(raw.get(k)) for k in languages.KEYS if languages._short(raw.get(k))}
+
+
 def run(job, ctx):
     t = ctx["topic"]
     planned = ctx["plan"]["items"]
@@ -93,7 +108,7 @@ def run(job, ctx):
 
     data = ask_json(prompts.outline_prompt(
         job.topic, t["subject"], t["scope"], t["objective"], t["mode"], t["list_type"],
-        "\n\n".join(blocks), settings.OUTLINE_MAX_SECTIONS,
+        "\n\n".join(blocks), settings.OUTLINE_MAX_SECTIONS, job.language,
     ))
     if not isinstance(data, dict) or not isinstance(data.get("sections"), list):
         raise PipelineError("Outline did not return a list of sections.")
@@ -126,7 +141,8 @@ def run(job, ctx):
     title = str(data.get("title", "")).strip()[:100] or job.topic
     return {
         "title": title,
-        "slug": slugify(title)[:80],
+        "slug": _slug(data, title, job),
+        "labels": _labels(data, job),
         "meta_description": str(data.get("meta_description", "")).strip()[:160],
         "intro_points": str(data.get("intro_points", "")).strip() or t["objective"],
         "conclusion_points": str(data.get("conclusion_points", "")).strip() or "Sum up the main points.",

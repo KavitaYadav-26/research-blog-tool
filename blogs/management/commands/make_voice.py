@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand, CommandError
 
-from blogs.models import BlogJob
+from blogs.models import BlogJob, Video
 from blogs.video import voice
 
 
@@ -9,6 +9,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("job_id", type=int)
+        parser.add_argument("--gender", choices=["female", "male"], help="Voice to use (saved on the video, like the page's Female/Male choice).")
         parser.add_argument("--force", action="store_true", help="Record every scene again.")
         parser.add_argument("--allow-unapproved", action="store_true", help="Also work on a script that is not approved yet (for testing).")
 
@@ -18,8 +19,11 @@ class Command(BaseCommand):
         except BlogJob.DoesNotExist:
             raise CommandError("Job not found.")
         out = self.stdout.write
+        if options["gender"]:
+            Video.objects.filter(job=job).update(voice_gender=options["gender"])
+        gender = voice.gender_of(job)
         out(f"Job {job.pk}: {job.topic}")
-        out(f"Voice: {voice.VOICE} (rate {voice.RATE})")
+        out(f"Voice: {gender} = {voice.voice_name(gender, job.language)} ({job.language}, rate {voice.RATE})")
         try:
             report = voice.make_voice(job, force=options["force"], allow_unapproved=options["allow_unapproved"],
                                       progress=out)

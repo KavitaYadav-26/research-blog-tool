@@ -122,4 +122,43 @@ AUTHOR_NAME = env("AUTHOR_NAME") or ""           # shown in the page's structure
 # --- Video (Phase 2) ---
 VIDEO_WORDS_PER_SCENE = _int("VIDEO_WORDS_PER_SCENE", 60)   # spoken words per scene (about 25 seconds)
 VIDEO_MAX_RETRIES = _int("VIDEO_MAX_RETRIES", 1)            # rewrites of a scene that breaks the fact rules
+# The voice behind the Female / Male choice on the page (any Edge voice name; list them: py -m edge_tts --list-voices).
+# .env can still override them. The old VIDEO_VOICE name is read for the female voice.
+VIDEO_VOICE_FEMALE = env("VIDEO_VOICE_FEMALE") or env("VIDEO_VOICE") or "en-IN-NeerjaNeural"
+VIDEO_VOICE_MALE = env("VIDEO_VOICE_MALE") or "en-IN-PrabhatNeural"
 VIDEO_WORDS_PER_SECOND = 2.5                                 # used only to estimate the length
+
+
+# --- Languages (the client picks one for each blog; the video follows it) ---
+# Each entry: name in English, name in its own script, three fixed headings, the script (used to find a font for the
+# subtitles) and the two Edge voices. To add a language, add one entry. Voices: py -m edge_tts --list-voices
+DEFAULT_LANGUAGE = "en"
+LANGUAGES = {
+    "en": {"name": "English", "native": "English", "script": "", "intro": "Introduction", "conclusion": "Conclusion", "sources": "Sources",
+           "voices": {"female": VIDEO_VOICE_FEMALE, "male": VIDEO_VOICE_MALE}},
+    "hi": {"name": "Hindi", "native": "हिन्दी", "script": "Devanagari", "intro": "परिचय", "conclusion": "निष्कर्ष", "sources": "स्रोत",
+           "voices": {"female": "hi-IN-SwaraNeural", "male": "hi-IN-MadhurNeural"}},
+    "mr": {"name": "Marathi", "native": "मराठी", "script": "Devanagari", "intro": "परिचय", "conclusion": "निष्कर्ष", "sources": "स्रोत",
+           "voices": {"female": "mr-IN-AarohiNeural", "male": "mr-IN-ManoharNeural"}},
+    "gu": {"name": "Gujarati", "native": "ગુજરાતી", "script": "Gujarati", "intro": "પરિચય", "conclusion": "નિષ્કર્ષ", "sources": "સ્ત્રોત",
+           "voices": {"female": "gu-IN-DhwaniNeural", "male": "gu-IN-NiranjanNeural"}},
+    "bn": {"name": "Bengali", "native": "বাংলা", "script": "Bengali", "intro": "ভূমিকা", "conclusion": "উপসংহার", "sources": "সূত্র",
+           "voices": {"female": "bn-IN-TanishaaNeural", "male": "bn-IN-BashkarNeural"}},
+    "ta": {"name": "Tamil", "native": "தமிழ்", "script": "Tamil", "intro": "அறிமுகம்", "conclusion": "முடிவுரை", "sources": "ஆதாரங்கள்",
+           "voices": {"female": "ta-IN-PallaviNeural", "male": "ta-IN-ValluvarNeural"}},
+    "te": {"name": "Telugu", "native": "తెలుగు", "script": "Telugu", "intro": "పరిచయం", "conclusion": "ముగింపు", "sources": "మూలాలు",
+           "voices": {"female": "te-IN-ShrutiNeural", "male": "te-IN-MohanNeural"}},
+    "kn": {"name": "Kannada", "native": "ಕನ್ನಡ", "script": "Kannada", "intro": "ಪರಿಚಯ", "conclusion": "ತೀರ್ಮಾನ", "sources": "ಮೂಲಗಳು",
+           "voices": {"female": "kn-IN-SapnaNeural", "male": "kn-IN-GaganNeural"}},
+    "ml": {"name": "Malayalam", "native": "മലയാളം", "script": "Malayalam", "intro": "ആമുഖം", "conclusion": "ഉപസംഹാരം", "sources": "ഉറവിടങ്ങൾ",
+           "voices": {"female": "ml-IN-SobhanaNeural", "male": "ml-IN-MidhunNeural"}},
+}
+
+# A language that Edge has no voice for reads with the voice of a close language instead (the words are read with that
+# language's sounds, so it is near but not perfect). Left side: what the client typed, in lower case. Right side: a code
+# from LANGUAGES or from the downloaded list. Add your own, for example "tulu": "kn".
+VOICE_FALLBACKS = {
+    "bhojpuri": "hi", "maithili": "hi", "awadhi": "hi", "magahi": "hi", "haryanvi": "hi", "rajasthani": "hi",
+    "marwari": "hi", "chhattisgarhi": "hi", "garhwali": "hi", "kumaoni": "hi", "bundeli": "hi", "braj": "hi",
+    "konkani": "mr", "tulu": "kn", "kashmiri": "ur", "sindhi": "ur", "assamese": "bn", "odia": "bn", "oriya": "bn",
+}

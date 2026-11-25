@@ -25,7 +25,7 @@ def make(job, title, out):
 
     size = 64
     while True:
-        font = assemble._font(size)
+        font = assemble._font(size, title)
         lines = textwrap.wrap(title.strip(), width=max(14, int(W * 0.88 / (size * 0.52))))[:3]
         d = ImageDraw.Draw(im)
         widest = max((d.textlength(l, font=font) for l in lines), default=0)

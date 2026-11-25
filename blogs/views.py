@@ -15,6 +15,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from . import review, video_review
 from .models import Blog, BlogJob
+from .pipeline import languages
 from .pipeline import publish as publisher
 from .pipeline.runner import start_job
 from .pipeline.stages import STAGES
@@ -86,7 +87,7 @@ def _blog_or_none(job_id):
 
 @ensure_csrf_cookie
 def index(request):
-    return render(request, "blogs/index.html", {"dev_mode": settings.DEBUG})
+    return render(request, "blogs/index.html", {"dev_mode": settings.DEBUG, "languages": languages.choices()})
 
 
 # ---------- Generating (background job, saved in the database) ----------
@@ -102,6 +103,10 @@ def start(request):
 
     topic = str(data.get("topic", "")).strip()
     length = data.get("length", "short")
+    typed = data.get("language") or settings.DEFAULT_LANGUAGE
+    if not languages.valid_input(typed):
+        return _error("Please type a language name (letters only, up to 40 characters).", 400)
+    language = languages.resolve(typed)
     if not topic:
         return _error("Please enter a topic.", 400)
     if len(topic) > MAX_TOPIC_LENGTH:
@@ -118,7 +123,7 @@ def start(request):
         ).exists()
         if busy:
             return _error("A blog is already being generated. Please wait for it to finish.", 409)
-        job = BlogJob.objects.create(topic=topic, length=length)
+        job = BlogJob.objects.create(topic=topic, length=length, language=language)
 
     start_job(job.pk)
     return JsonResponse({"job_id": job.pk})
@@ -305,7 +310,10 @@ def video_thumb(request, job_id):
 def video_presenter(request, job_id):
     import mimetypes
     from .video import presenter as vpresenter
-    path = vpresenter.current_portrait()
+    from .video import voice as vvoice
+    from .models import BlogJob
+    job = BlogJob.objects.filter(pk=job_id).first()
+    path = vpresenter.current_portrait(vvoice.gender_of(job) if job else "female")
     if not path:
         raise Http404("The presenter has not been drawn yet.")
     return FileResponse(open(path, "rb"), content_type=mimetypes.guess_type(str(path))[0] or "image/jpeg")

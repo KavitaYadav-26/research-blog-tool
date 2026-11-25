@@ -4,7 +4,7 @@ import re
 from django.conf import settings
 
 from blogs.models import Blog, Claim, StageOutput
-from blogs.pipeline import prompts
+from blogs.pipeline import languages, prompts
 from blogs.pipeline.utils import PipelineError, ask
 from blogs.pipeline.verify import numbers_in
 
@@ -68,7 +68,7 @@ def _write_part(job, kind, heading, points, claims, words, other_headings=()):
         supported |= numbers_in(c.text) | numbers_in(c.event_date)
     supported |= numbers_in(job.topic) | numbers_in(heading or "")
 
-    prompt = prompts.write_section_prompt(job.topic, kind, heading, points, facts_text, words, other_headings)
+    prompt = prompts.write_section_prompt(job.topic, kind, heading, points, facts_text, words, other_headings, job.language)
     problems, used, body = [], [], ""
     for attempt in range(1 + max(0, settings.WRITE_MAX_RETRIES)):
         raw = ask(prompt)
@@ -114,10 +114,11 @@ def run(job, ctx):
     ]
     outro = part("conclusion", "conclusion", "", o["conclusion_points"], [])
 
+    lab = languages.labels(job.language, o)
     md = [intro["text"]]
     for s, w in zip(o["sections"], sections):
         md.append(f"## {s['heading']}\n\n{w['text']}")
-    md.append(f"## Conclusion\n\n{outro['text']}")
+    md.append(f"## {lab['conclusion']}\n\n{outro['text']}")
 
     seen, links = set(), []
     for s in sections:
@@ -129,7 +130,7 @@ def run(job, ctx):
                     name = (src.title or src.domain or src.url).replace("[", "(").replace("]", ")")
                     links.append(f"- [{name}]({src.url})")
     if links:
-        md.append("## Sources\n\n" + "\n".join(links[:12]))
+        md.append(f"## {lab['sources']}\n\n" + "\n".join(links[:12]))
     content = "\n\n".join(md)
 
     blog, _ = Blog.objects.update_or_create(

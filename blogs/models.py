@@ -10,6 +10,7 @@ class BlogJob(models.Model):
 
     topic = models.CharField(max_length=200)
     length = models.CharField(max_length=10, default="short")
+    language = models.CharField(max_length=40, default="en")  # a language code ("hi") or any language name the client typed
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
     current_stage = models.CharField(max_length=50, blank=True)
     error = models.TextField(blank=True)
@@ -133,6 +134,7 @@ class Video(models.Model):
     error = models.TextField(blank=True)
     script = models.JSONField(default=dict, blank=True)  # {"scenes": [...]}
     render = models.JSONField(default=dict, blank=True)  # the built video: {"file", "seconds", "bytes"} or {"progress"}
+    voice_gender = models.CharField(max_length=10, choices=[("female", "Female"), ("male", "Male")], default="female")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

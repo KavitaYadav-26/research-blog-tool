@@ -36,9 +36,9 @@ def _estimate(scenes):
     return words, round(words / settings.VIDEO_WORDS_PER_SECOND)
 
 
-def _scene_view(job, s):
+def _scene_view(job, s, gender):
     audio = s.get("audio") or {}
-    state = vassemble.voice_state(job, s)
+    state = vassemble.voice_state(job, s, gender)
     return {
         "n": s["n"], "kind": s["kind"], "heading": s["heading"], "narration": s["narration"],
         "words": len(s["narration"].split()), "issues": s.get("issues", []),
@@ -61,9 +61,11 @@ def _fix_stuck(video):
     return video
 
 
-def _presenter_info(job):
-    mode, src, portrait = vpresenter.mode(), vpresenter.source(), vpresenter.current_portrait()
+def _presenter_info(job, gender="female"):
+    mode, src, portrait = vpresenter.mode(), vpresenter.source(gender), vpresenter.current_portrait(gender)
     label = {"off": "No presenter", "cartoon": "Cartoon presenter", "photo": "Your own photo", "ai": "AI made presenter"}[src or mode]
+    if src in ("photo", "ai"):
+        label += f" ({gender})"
     if mode == "off":
         note = "The video has no presenter. Set VIDEO_AVATAR=ai in .env to add one."
     elif mode == "cartoon":
@@ -136,7 +138,8 @@ def _actions(blog, video, voice_ready):
 def build_payload(job, blog):
     video = _fix_stuck(Video.objects.filter(job=job).first())
     scenes = (video.script or {}).get("scenes", []) if video else []
-    views = [_scene_view(job, s) for s in scenes]
+    gender = vvoice.clean_gender(video.voice_gender if video else None)
+    views = [_scene_view(job, s, gender) for s in scenes]
     voice_ready = bool(views) and all(v["voice_state"] == "ready" for v in views)
     words, seconds = _estimate(scenes) if scenes else (0, 0)
     if voice_ready:
@@ -155,7 +158,9 @@ def build_payload(job, blog):
         "totals": {"scenes": len(scenes), "words": words, "seconds": seconds, "seconds_is_real": voice_ready, "issues": issues},
         "claim_check": ("" if not scenes else "Every scene matches the verified facts." if not issues
                         else f"{issues} sentence(s) use a number or name that the facts do not contain. Edit them or approve knowingly."),
-        "voice": {"ready": voice_ready, "name": vvoice.VOICE,
+        "voice": {"ready": voice_ready, "name": vvoice.voice_name(gender, job.language), "gender": gender,
+                  "options": [{"value": g, "label": g.capitalize(), "name": n} for g, n in vvoice.voices_for(job.language).items()],
+                  "can_change": bool(video) and video.status in (S.SCRIPT_REVIEW, *AFTER_SCRIPT),
                   "missing": sum(1 for v in views if v["voice_state"] != "ready")},
         "video": ({"url": reverse("video_file", args=[job.pk]) + f"?v={stamp}",
                    "download_url": reverse("video_file", args=[job.pk]) + "?download=1",
@@ -166,7 +171,7 @@ def build_payload(job, blog):
                    "page_url": reverse("published_page", args=[job.pk]) if render.get("published") else "",
                    "folder": str(publisher.package_dir(blog)) if render.get("published") else "",
                    "seconds": render.get("seconds"), "presenter": render.get("presenter", ""), "megabytes": round(render.get("bytes", 0) / 1_000_000, 1)} if ready else None),
-        "presenter": _presenter_info(job),
+        "presenter": _presenter_info(job, gender),
         "actions": _actions(blog, video, voice_ready),
     }
 
@@ -235,7 +240,7 @@ def _run_build(job_id):
 
 def apply_action(job, blog, data):
     action = str(data.get("action", ""))
-    if action not in ("generate", "save_scene", "approve_script", "reopen", "make_voice", "build_video", "new_presenter", "approve_video", "publish_video"):
+    if action not in ("generate", "save_scene", "approve_script", "reopen", "make_voice", "build_video", "new_presenter", "approve_video", "publish_video", "set_voice"):
         raise VideoError("Unknown action.")
     if blog.status != Blog.Status.PUBLISHED:
         raise VideoError("Publish the blog before making the video.")
@@ -253,11 +258,28 @@ def apply_action(job, blog, data):
     if status in BUSY:
         raise VideoError("Something is being made. Wait until it is finished.")
 
+    if action == "set_voice":
+        gender = str(data.get("gender", "")).strip().lower()
+        if gender not in vvoice.GENDERS:
+            raise VideoError("Choose Female or Male.")
+        if gender == vvoice.clean_gender(video.voice_gender):
+            return f"The {gender} voice is already selected."
+        video.voice_gender = gender
+        fields = ["voice_gender", "updated_at"]
+        if status == S.VIDEO_READY:                  # the built video has the old voice and the old presenter
+            video.status, video.render = S.SCRIPT_APPROVED, {}
+            fields += ["status", "render"]
+        video.save(update_fields=fields)
+        if status == S.SCRIPT_REVIEW:
+            return f"{gender.capitalize()} voice selected. It is used after you approve the script and press Make voice."
+        return f"{gender.capitalize()} voice selected. Press Make voice again, then Build video."
+
     if action == "new_presenter":
-        if vpresenter.source() != "ai":
+        gender = vvoice.clean_gender(video.voice_gender)
+        if vpresenter.source(gender) != "ai":
             raise VideoError("The presenter is not AI made, so there is nothing to redraw.")
         try:
-            vpresenter.draw_new_portrait()          # the old picture stays if this fails
+            vpresenter.draw_new_portrait(gender)    # the old picture stays if this fails
         except Exception as e:
             raise VideoError("Could not draw a presenter: " + review._friendly_error(str(e))) from e
         if status == S.VIDEO_READY:                  # the built video shows the old face

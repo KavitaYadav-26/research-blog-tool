@@ -5,7 +5,9 @@ One MP3 per scene is saved to generated_video/<job id>/scene-<n>.mp3, together w
 sentence, which the video step will use to place the pictures and the subtitles.
 
 A scene is only recorded again when its text (or the voice) changed, so running this twice is cheap.
-Pick another voice in .env:  VIDEO_VOICE=en-IN-PrabhatNeural   (list them: py -m edge_tts --list-voices)
+The client chooses the language of the blog and, on the video page, Female or Male. The voice is the one of that
+language and gender, set in config/settings/pipeline.py (LANGUAGES; the English ones also by VIDEO_VOICE_FEMALE / _MALE).
+List all voices:  py -m edge_tts --list-voices
 """
 import asyncio
 import hashlib
@@ -17,10 +19,12 @@ import time
 from django.conf import settings
 
 from blogs.models import Video
+from blogs.pipeline import languages
 
 logger = logging.getLogger(__name__)
 
-VOICE = os.environ.get("VIDEO_VOICE", "en-IN-NeerjaNeural")
+GENDERS = ("female", "male")
+DEFAULT_GENDER = "female"                               # the voices of every language are set in config/settings/pipeline.py
 RATE = os.environ.get("VIDEO_VOICE_RATE", "+0%")      # for example -10% is slower, +10% is faster
 TICKS_PER_SECOND = 10_000_000                           # edge-tts gives times in units of 100 nanoseconds
 MP3_BYTES_PER_SECOND = 48_000 / 8                       # the service sends 48 kbps mono MP3
@@ -40,21 +44,45 @@ class VoiceError(Exception):
     """The voice could not be made. The message is safe to show."""
 
 
+def clean_gender(gender):
+    """'female' or 'male'. Anything else becomes the default."""
+    g = str(gender or "").strip().lower()
+    return g if g in GENDERS else DEFAULT_GENDER
+
+
+def voice_name(gender=None, language=None):
+    """The Edge voice for this gender in this language (the language of the blog)."""
+    return languages.info(language)["voices"].get(clean_gender(gender), "")
+
+
+def voices_for(language):
+    return {g: voice_name(g, language) for g in GENDERS}
+
+
+def gender_of(job):
+    """The voice the client picked for this job's video."""
+    value = Video.objects.filter(job=job).values_list("voice_gender", flat=True).first()
+    return clean_gender(value)
+
+
 def voice_dir(job):
     return settings.BASE_DIR / "generated_video" / str(job.pk)
 
 
-def speakable(text):
+def speakable(text, language=None):
     out = text
-    for pattern, spoken in PRONUNCIATION.items():
-        out = re.sub(pattern, spoken, out)
+    if languages.is_english(language):                  # the word list below is English only
+        for pattern, spoken in PRONUNCIATION.items():
+            out = re.sub(pattern, spoken, out)
+    else:
+        out = out.replace("&", " ")
     return re.sub(r"\s+", " ", out).strip()
 
 
-async def _synthesize(text):
+async def _synthesize(text, voice):
     import edge_tts
     audio, sentences = bytearray(), []
-    async for chunk in edge_tts.Communicate(text, VOICE, rate=RATE).stream():
+    async for chunk in edge_tts.Communicate(text, voice, rate=RATE).stream():
         if chunk["type"] == "audio":
             audio += chunk["data"]
         elif chunk["type"] in ("SentenceBoundary", "WordBoundary"):
@@ -66,8 +94,9 @@ async def _synthesize(text):
     return bytes(audio), sentences
 
 
-def synthesize(text):
+def synthesize(text, voice=None):
     """Returns (mp3 bytes, [{text, start, end}]). Tries a few times because the free service sometimes drops."""
+    voice = voice or voice_name()
     try:
         import edge_tts  # noqa: F401
     except ImportError:
@@ -75,7 +104,7 @@ def synthesize(text):
     last = None
     for attempt in range(1, TRIES + 1):
         try:
-            return asyncio.run(_synthesize(text))
+            return asyncio.run(_synthesize(text, voice))
         except VoiceError:
             raise
         except Exception as e:
@@ -86,8 +115,8 @@ def synthesize(text):
     raise VoiceError(f"Could not reach the voice service ({str(last)[:160]}). Check the internet and the voice name.")
 
 
-def _digest(text):
-    return hashlib.md5(f"{VOICE}|{RATE}|{text}".encode("utf-8")).hexdigest()
+def _digest(text, gender=None, language=None):
+    return hashlib.md5(f"{voice_name(gender, language)}|{RATE}|{text}".encode("utf-8")).hexdigest()
 
 
 def make_voice(job, force=False, allow_unapproved=False, progress=None):
@@ -98,24 +127,31 @@ def make_voice(job, force=False, allow_unapproved=False, progress=None):
     if video.status != Video.Status.SCRIPT_APPROVED and not allow_unapproved:
         raise VoiceError("Approve the script on the page first (or add --allow-unapproved to test).")
 
+    gender = clean_gender(video.voice_gender)
+    language = languages.clean(job.language)
+    voice_id = voice_name(gender, language)
+    if not voice_id:
+        raise VoiceError(f"There is no {gender} voice for {languages.info(language)['name']}. The blog is fine, but the video needs a voice: "
+                         "run 'python manage.py refresh_languages', or give it a close language's voice in VOICE_FALLBACKS in config/settings/pipeline.py "
+                         "(for example \"tulu\": \"kn\"), or add its voice names to LANGUAGES.")
     folder = voice_dir(job)
     folder.mkdir(parents=True, exist_ok=True)
     scenes = video.script["scenes"]
     report = []
     for s in scenes:
-        text = speakable(s["narration"])
-        digest = _digest(text)
+        text = speakable(s["narration"], language)
+        digest = _digest(text, gender, language)
         old = s.get("audio") or {}
         if not force and old.get("digest") == digest and (folder / old.get("file", "?")).exists():
             report.append({"n": s["n"], "heading": s["heading"], "seconds": old["seconds"], "state": "already done"})
             continue
         if progress:
             progress(f"Recording scene {s['n']} ({s['heading']})...")
-        audio, sentences = synthesize(text)
+        audio, sentences = synthesize(text, voice_id)
         name = f"scene-{s['n']}.mp3"
         (folder / name).write_bytes(audio)
         seconds = round(len(audio) / MP3_BYTES_PER_SECOND, 1)
-        s["audio"] = {"file": name, "seconds": seconds, "voice": VOICE, "digest": digest, "sentences": sentences}
+        s["audio"] = {"file": name, "seconds": seconds, "voice": voice_id, "gender": gender, "digest": digest, "sentences": sentences}
         video.script = {**video.script, "scenes": scenes}
         video.save(update_fields=["script", "updated_at"])  # saved scene by scene, so a failure keeps the finished ones
         report.append({"n": s["n"], "heading": s["heading"], "seconds": seconds, "state": "recorded"})

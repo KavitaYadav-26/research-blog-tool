@@ -5,6 +5,7 @@ check(...) returns a list of {"name", "ok", "blocking", "note"}. A failed *block
 import re
 import subprocess
 
+from blogs.pipeline import languages
 from blogs.video import assemble, voice
 
 
@@ -48,13 +49,21 @@ def check(job, scenes, render):
     out.append(_item("Length matches the voice", abs(real - expected) <= max(2.0, 0.03 * expected),
                      f"video {real:.0f}s, voice {spoken:.0f}s (+{assemble.TAIL * len(scenes):.0f}s pauses)"))
 
-    stale = [s["n"] for s in scenes if assemble.voice_state(job, s) != "ready"]
+    gender = voice.gender_of(job)
+    stale = [s["n"] for s in scenes if assemble.voice_state(job, s, gender) != "ready"]
     out.append(_item("Voice matches the script", not stale,
                      "Every scene voice matches its text." if not stale else "Scene(s) " + ", ".join(map(str, stale)) + " changed after the voice was made."))
 
     no_caption = [s["n"] for s in scenes if not (s.get("audio") or {}).get("sentences")]
     out.append(_item("Subtitles", not no_caption,
                      "Every scene has timed subtitles." if not no_caption else "No subtitle timing for scene(s) " + ", ".join(map(str, no_caption)) + "."))
+
+    if assemble.needs_shaping(" ".join(s.get("narration", "") for s in scenes)):
+        shaped = assemble.complex_text_ok()
+        out.append(_item("Subtitle letters", shaped,
+                         "Subtitle letters are joined correctly." if shaped else
+                         "This Pillow cannot join Indian letters (no libraqm), so subtitles may look broken. Watch the video; see the note about libraqm.",
+                         blocking=False))
 
     level = _mean_volume(exe, path)
     out.append(_item("Sound is not silent", level is not None and level > -45,
