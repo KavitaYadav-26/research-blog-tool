@@ -1,4 +1,5 @@
 import logging
+import re
 
 from django.conf import settings
 
@@ -32,7 +33,7 @@ def run(job, ctx):
     aspects = []
     for attempt in (1, 2):
         data = ask_json(prompt)
-        aspects = _usable_aspects(data)
+        aspects = _usable_aspects(data, items)
         if aspects:
             break
         logger.warning("Job %s: research plan attempt %s had no usable aspects. Model said: %s",
@@ -45,7 +46,17 @@ def run(job, ctx):
     return {"items": items, "aspects": aspects}
 
 
-def _usable_aspects(data):
+def _with_placeholder(query, items):
+    """Make sure the query holds {item}: swap an item name that is already written, or put {item} in front."""
+    if PLACEHOLDER in query:
+        return query
+    for name in sorted(items, key=len, reverse=True):
+        if name and re.search(re.escape(name), query, re.I):
+            return re.sub(re.escape(name), PLACEHOLDER, query, count=1, flags=re.I)
+    return f"{PLACEHOLDER} {query}"
+
+
+def _usable_aspects(data, items=()):
     raw = data.get("aspects") if isinstance(data, dict) else None
     if not isinstance(raw, list):
         return []
@@ -59,7 +70,7 @@ def _usable_aspects(data):
         for q in a.get("queries") or []:
             q = str(q).strip()
             if q:
-                queries.append(q if PLACEHOLDER in q else f"{PLACEHOLDER} {q}")   # the model forgot the placeholder: add it
+                queries.append(_with_placeholder(q, items))   # the model forgot the placeholder: add it
         if not key or not queries or key in seen:
             continue
         if PLACEHOLDER not in question:
