@@ -1,7 +1,9 @@
 import json
 import logging
+import os
 import re
 import time
+import urllib.request
 from urllib.parse import urlparse
 
 import trafilatura
@@ -91,8 +93,32 @@ def ask_json(prompt, retries=None, max_tokens=None):
     raise PipelineError(f"Model did not return valid JSON: {last_error}")
 
 
+# Optional: a real search API (Tavily). Without a key the old multi-engine search is used, unchanged.
+TAVILY_KEY = os.environ.get("TAVILY_API_KEY", "")
+
+
+def _tavily(query, max_results):
+    req = urllib.request.Request(
+        "https://api.tavily.com/search",
+        data=json.dumps({"query": query, "max_results": max_results, "search_depth": "basic"}).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {TAVILY_KEY}"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = json.loads(r.read().decode())
+    return [{"href": x["url"], "title": x.get("title", ""), "body": x.get("content", "")}
+            for x in data.get("results", []) if x.get("url")]
+
+
 def search_web(query, max_results=None):
     max_results = max_results or settings.SEARCH_RESULTS_PER_QUERY
+    if TAVILY_KEY:
+        try:
+            results = _tavily(query, max_results)
+            if results:
+                return results
+            logger.warning("Tavily returned no results for %r; using fallback search", query)
+        except Exception as e:
+            logger.warning("Tavily search failed: %s; using fallback search", str(e)[:120])
     attempts = max(1, settings.SEARCH_RETRIES)
     for attempt in range(1, attempts + 1):
         try:
