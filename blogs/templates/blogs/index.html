@@ -326,13 +326,13 @@
 
   /* ============ Video Studio ============ */
   .studio { display: grid; grid-template-columns: 252px minmax(0, 1fr) 304px; grid-template-areas: "stages center right" "timeline timeline timeline"; gap: 18px; align-items: start; }
-  .studio .stepper { grid-area: stages; top: 16px; }
+  .studio .stepper { grid-area: stages; position: static; }
   .center { grid-area: center; min-width: 0; display: grid; gap: 18px; }
-  .rightcol { grid-area: right; display: grid; gap: 16px; min-width: 0; position: sticky; top: 16px; }
+  .rightcol { grid-area: right; display: grid; gap: 16px; min-width: 0; }
   .tlpanel { grid-area: timeline; }
   @media (max-width: 1240px) {
     .studio { grid-template-columns: 240px minmax(0, 1fr); grid-template-areas: "stages center" "right right" "timeline timeline"; }
-    .rightcol { position: static; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+    .rightcol { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
   }
   @media (max-width: 860px) {
     .studio { grid-template-columns: minmax(0, 1fr); grid-template-areas: "stages" "center" "right" "timeline"; }
@@ -390,6 +390,28 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); flex: none; }
   .dot.ready { background: var(--sage-fill); }
   .dot.warn { background: var(--warn); }
+
+  /* ============ Running-job banner (stays on every page while a blog is generating) ============ */
+  .abanner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 18px; border-radius: 14px; border: 1px solid var(--accent-fill); background: var(--accent-soft); color: var(--ink); font-size: 14px; }
+  .abanner.ok { border-color: var(--sage-fill); background: var(--sage-soft); }
+  .abanner.bad { border-color: var(--err); background: var(--err-soft); }
+  .abanner .txt { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+  .abanner .txt b { font-weight: 600; }
+  .abanner .txt span { display: block; color: var(--muted); font-size: 13px; }
+  .abanner .x { background: none; border: 0; color: inherit; cursor: pointer; padding: 4px; border-radius: 8px; }
+
+  /* ============ Video audit log ============ */
+  .auditbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .evlist { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+  .ev { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .ev:last-child { border-bottom: 0; }
+  .ev .evt { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .ev .evm { flex: 1 1 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ph .tags-end { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+  .ph .tags-end .tag { margin-left: 0; }
+  .ev.lv-error .evm { color: var(--err); font-weight: 600; }
+  .ev.lv-warn .evm { color: var(--warn); }
+  .ev.lv-ok .evm { color: var(--sage); }
 </style>
 </head>
 <body data-dev="{% if dev_mode %}1{% else %}0{% endif %}">
@@ -603,6 +625,8 @@
     wtab: "preview",
     scene: 1,
     painter: null,
+    active: null,                            // the blog job being generated (kept in localStorage so a refresh does not lose it)
+    auditProblems: false,
     filters: { projects: "", projectsStatus: "all", blogs: "", blogsStatus: "all" },
     home: { topic: "", length: "short", language: "English", busy: false, error: "" }
   };
@@ -686,6 +710,7 @@
   function route(scrollTop) {
     var r = parseHash();
     stopVideoPoll();
+    if (r.name === "project" && S.active && S.active.id === r.id && S.active.run !== "running") { S.active = null; saveActive(); }
     if (r.name === "project" && (!S.proj || S.proj.id !== r.id)) {
       openProject(r.id);
     } else {
@@ -711,6 +736,7 @@
     view.textContent = "";
     view.appendChild(node);
     updateNav(r);
+    paintBanner();
     if (S.painter) { S.painter(); }
     centerActiveStep();
     window.scrollTo(0, y);
@@ -771,8 +797,8 @@
     if (v.status === "none") { return { text: "Video: Not started", cls: "" }; }
     return { text: "Video: " + v.status_label, cls: "warn" };
   }
-  function liveProject() {            // a job started here that is still generating (not in the saved list yet)
-    var p = S.proj;
+  function liveProject() {            // a job that is still generating (it has no saved blog yet, so it is not in the list)
+    var p = S.active;
     if (!p || p.run !== "running") { return null; }
     return S.projects.some(function (x) { return x.id === p.id; }) ? null : p;
   }
@@ -899,13 +925,12 @@
     var language = (hm.language || "").trim() || "English";
     post("/api/generate", { topic: topic, length: hm.length, language: language }).then(function (d) {
       hm.busy = false; hm.topic = "";
-      stopPoll();
+      S.active = null;
       S.proj = { id: d.job_id, run: "running", steps: ["Starting"], data: null, video: null, error: "", topic: topic, length: hm.length, language: language, startedHere: true };
       S.edit = null; S.drafts = {}; S.notice = null; S.log = []; S.logState = {}; S.wtab = "preview";
       S.startedAt = Date.now();
       addLog("Started: " + topic + " (" + hm.length + ", " + language + ")");
-      startClock();
-      startPoll(d.job_id);
+      watchJob(d.job_id, topic, S.startedAt);
       go(pHref(d.job_id, "blog"));
     }).catch(function (e) { hm.busy = false; hm.error = e.message; render(); });
   }
@@ -1069,8 +1094,112 @@
     var el = $("clock");
     if (el) { el.textContent = fmtSec((Date.now() - S.startedAt) / 1000); }
   }
-  function startClock() { clearInterval(clockTimer); clockTimer = setInterval(tickClock, 1000); }
-  function stopPoll() { clearInterval(pollTimer); clearInterval(clockTimer); pollTimer = null; }
+
+  /* ---------- The running blog job: survives refresh, page changes and tab changes ----------
+     The job id is kept in localStorage. One poller watches /api/status/<id> no matter which
+     page is open, and a banner on every page leads back to the job. */
+  var AKEY = "studio-active-job";
+  function saveActive() {
+    try {
+      var a = S.active;
+      if (a) { localStorage.setItem(AKEY, JSON.stringify({ id: a.id, topic: a.topic, started: a.known ? a.started : 0 })); }
+      else { localStorage.removeItem(AKEY); }
+    } catch (e) { /* storage blocked: the job is still watched until the page is closed */ }
+  }
+  function readActive() {
+    try {
+      var j = JSON.parse(localStorage.getItem(AKEY) || "null");
+      return j && /^\d+$/.test(String(j.id)) ? j : null;
+    } catch (e) { return null; }
+  }
+  function watchJob(id, topic, started) {
+    var a = S.active, same = !!a && a.id === id;
+    if (!same) { S.active = a = { id: id, topic: topic || "", steps: [], run: "running", error: "", started: started || Date.now(), known: !!started, fails: 0 }; }
+    else {
+      if (topic && !a.topic) { a.topic = topic; }
+      if (started && !a.known) { a.started = started; a.known = true; }
+    }
+    if (S.proj && S.proj.id === id) {
+      if (!S.proj.topic && a.topic) { S.proj.topic = a.topic; }
+      if (a.known) { S.startedAt = a.started; S.proj.startedHere = true; }
+    }
+    saveActive();
+    if (same && pollTimer && a.run === "running") { return; }          // already watching this job
+    clearInterval(pollTimer); clearInterval(clockTimer);
+    pollTimer = setInterval(pollActive, 1500);
+    clockTimer = setInterval(tickClock, 1000);
+    pollActive();
+  }
+  function pollActive() {
+    var a = S.active;
+    if (!a || a.run !== "running") { clearInterval(pollTimer); clearInterval(clockTimer); return; }
+    var id = a.id;
+    request("/api/status/" + encodeURIComponent(id)).then(function (d) {
+      if (!S.active || S.active.id !== id) { return; }
+      a.fails = 0;
+      a.steps = d.steps || [];
+      a.run = d.status === "running" ? "running" : d.status === "done" ? "done" : "error";
+      if (a.run === "error") { a.error = d.error || "The job failed."; }
+      if (S.proj && S.proj.id === id) {
+        applyStatus(d);
+        syncLog(S.proj.steps, a.run === "running");
+        if (a.run === "done") { addLog("Finished. The blog is ready for review."); }
+        if (a.run === "error") { addLog("ERROR: " + a.error, true); }
+      }
+      if (a.run !== "running") { clearInterval(pollTimer); clearInterval(clockTimer); loadProjects().then(scheduleRepaint); }
+      afterActive();
+    }).catch(function (e) {
+      a.fails = (a.fails || 0) + 1;
+      if (a.fails >= 5 || /not found/i.test(e.message)) {
+        a.run = "error"; a.error = e.message;
+        clearInterval(pollTimer); clearInterval(clockTimer);
+        if (S.proj && S.proj.id === id) { S.proj.run = "error"; S.proj.error = e.message; addLog("ERROR: " + e.message, true); }
+        afterActive();
+      }
+    });
+  }
+  function afterActive() {
+    var r = parseHash(), a = S.active;
+    if (!a) { return; }
+    if (r.name === "project" && S.proj && S.proj.id === a.id) { render(); }
+    else { paintBanner(); if (r.name in LIST_ROUTES) { scheduleRepaint(); } }
+  }
+  function bannerNode() {
+    var a = S.active, r = parseHash();
+    if (!a || (r.name === "project" && r.id === a.id && r.phase === "blog")) { return null; }
+    var title = a.topic || ("Project #" + a.id);
+    var cur = a.steps.length ? a.steps[a.steps.length - 1] : "Starting";
+    var cls = a.run === "done" ? " ok" : a.run === "error" ? " bad" : "";
+    var main = a.run === "running" ? "Generating: " + title : a.run === "done" ? "Blog ready: " + title : "Generation failed: " + title;
+    var sub = a.run === "running" ? "Now: " + cur + ". You can keep using the studio; this will wait for you." : a.run === "done" ? "Open it to review, approve and publish." : a.error;
+    var kids = [a.run === "running" ? h("span", { class: "spin" }) : icon(a.run === "done" ? "check" : "alert"), h("div", { class: "txt" }, [h("b", { text: main }), h("span", { text: sub })]), h("a", { class: "btn sm", href: pHref(a.id, "blog") }, [a.run === "running" ? "Watch progress" : "Open", icon("arrow")])];
+    if (a.run !== "running") {
+      kids.push(h("button", { type: "button", class: "x", "aria-label": "Dismiss", onclick: function () { S.active = null; saveActive(); paintBanner(); } }, [icon("x")]));
+    }
+    return h("div", { class: "abanner" + cls, id: "active-banner", role: "status" }, kids);
+  }
+  function paintBanner() {
+    var old = $("active-banner"), nb = bannerNode();
+    if (old && nb) { old.parentNode.replaceChild(nb, old); }
+    else if (old) { old.parentNode.removeChild(old); }
+    else if (nb) { view.insertBefore(nb, view.firstChild); }
+  }
+  function resumeActive() {
+    var s = readActive();
+    if (!s) { return Promise.resolve(); }
+    return request("/api/status/" + encodeURIComponent(s.id)).then(function (d) {
+      if (S.active && S.active.id === s.id && S.active.run !== "running") { return; }
+      if (d.status === "running") { watchJob(s.id, s.topic, s.started || 0); }
+      else {
+        S.active = { id: s.id, topic: s.topic || "", steps: d.steps || [], run: d.status === "done" ? "done" : "error", error: d.error || "", started: s.started || 0, known: !!s.started, fails: 0 };
+        saveActive();
+      }
+      afterActive();
+    }).catch(function () {
+      if (S.active && S.active.id === s.id) { return; }
+      try { localStorage.removeItem(AKEY); } catch (e) { /* ignore */ }
+    });
+  }
 
   function setNotice(scope, text, err) { S.notice = text ? { scope: scope, text: text, err: !!err } : null; }
   function resetEdit(d) {
@@ -1092,7 +1221,6 @@
   }
 
   function openProject(id) {
-    stopPoll();
     S.proj = { id: id, run: "loading", steps: [], data: null, video: null, error: "", topic: "", notFound: false };
     S.edit = null; S.drafts = {}; S.notice = null; S.log = []; S.logState = {}; S.wtab = "preview"; S.scene = 1;
     render();
@@ -1102,8 +1230,7 @@
       if (S.proj.run === "running") {
         S.startedAt = Date.now();
         syncLog(S.proj.steps, true);
-        startClock();
-        startPoll(id);
+        watchJob(id);
       } else if (S.proj.run === "error") {
         syncLog(S.proj.steps, false);
         addLog("ERROR: " + S.proj.error, true);
@@ -1117,35 +1244,6 @@
       S.proj.run = "error"; S.proj.error = e.message; S.proj.notFound = true;
       render();
     });
-  }
-
-  function startPoll(id) {
-    clearInterval(pollTimer);
-    var fails = 0;
-    pollTimer = setInterval(function () {
-      request("/api/status/" + encodeURIComponent(id)).then(function (d) {
-        if (!S.proj || S.proj.id !== id) { stopPoll(); return; }
-        fails = 0;
-        applyStatus(d);
-        var running = S.proj.run === "running";
-        syncLog(S.proj.steps, running);
-        if (!running) {
-          stopPoll();
-          if (S.proj.run === "done") { addLog("Finished. The blog is ready for review."); }
-          else { addLog("ERROR: " + S.proj.error, true); }
-          loadProjects().then(scheduleRepaint);
-        }
-        var r = parseHash();
-        if (r.name === "project" && r.id === id) { render(); }
-        else if (!running) { scheduleRepaint(); }
-      }).catch(function (e) {
-        fails += 1;
-        if (fails >= 5 || /not found/i.test(e.message)) {
-          stopPoll();
-          if (S.proj && S.proj.id === id) { S.proj.run = "error"; S.proj.error = e.message; addLog("ERROR: " + e.message, true); render(); }
-        }
-      });
-    }, 1500);
   }
 
   /* =====================================================================
@@ -1720,7 +1818,7 @@
 
     return h("div", { class: "studio" }, [
       stepper("Video workflow", VIDEO_STAGES, states, cur, hrefFor),
-      h("div", { class: "center" }, [screenNode(v), vmetaNode(v), videoPanel(VIDEO_STAGES[idx], idx, states[cur], hrefFor, v)]),
+      h("div", { class: "center" }, [screenNode(v), vmetaNode(v), videoPanel(VIDEO_STAGES[idx], idx, states[cur], hrefFor, v), auditNode(v)]),
       h("div", { class: "rightcol" }, [presenterCard(v), voiceCard(v)]),
       timelineNode(v, cur)
     ]);
@@ -1893,6 +1991,42 @@
     return panelShell(VIDEO_STAGES, idx, def, inf, body, actions, hrefFor);
   }
 
+  /* ---- Audit log: every step of this video, kept in the database ---- */
+  var STAGE_NAME = { script: "Script", claim: "Claim check", approve: "Script approval", voice: "Voice", assembly: "Assembly", qa: "Video QA", final: "Final approval", publish: "Publish", settings: "Settings", system: "System" };
+  var LEVEL_TAG = { error: "bad", warn: "warn", ok: "ok", info: "" };
+  function evTime(ts) { return new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }); }
+  function auditNode(v) {
+    var evs = v.events || [];
+    var errors = evs.filter(function (e) { return e.level === "error"; }).length;
+    var warns = evs.filter(function (e) { return e.level === "warn"; }).length;
+    var shown = (S.auditProblems ? evs.filter(function (e) { return e.level === "error" || e.level === "warn"; }) : evs).slice().reverse();
+    var list = h("ol", { class: "evlist", "aria-label": "Audit log, newest first" });
+    shown.forEach(function (e) {
+      list.appendChild(h("li", { class: "ev lv-" + e.level }, [
+        h("span", { class: "evt", text: evTime(e.time) }),
+        h("span", {}, [tag(STAGE_NAME[e.stage] || e.stage, LEVEL_TAG[e.level] || "")]),
+        h("span", { class: "evm", text: e.message })
+      ]));
+    });
+    if (!shown.length) { list.appendChild(h("li", { class: "ev" }, [h("span"), h("span"), h("span", { class: "evm muted", text: S.auditProblems ? "No errors or warnings." : "Nothing recorded yet. Lines appear here as the video is made (videos made before the audit log existed have no history)." })])); }
+    var copy = h("button", { type: "button", class: "btn sm", disabled: !evs.length }, [icon("copy"), h("span", { text: "Copy log" })]);
+    copy.addEventListener("click", function () {
+      var text = evs.map(function (e) { return new Date(e.time * 1000).toISOString() + " [" + e.level.toUpperCase() + "] " + e.stage + ": " + e.message; }).join("\n");
+      var label = copy.querySelector("span");
+      var done = function (t) { var o = label.textContent; label.textContent = t; setTimeout(function () { label.textContent = o; }, 1500); };
+      if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(function () { done("Copied"); }, function () { done("Copy failed"); }); }
+      else { var ta = h("textarea", { value: text }); document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done("Copied"); } catch (x) { done("Copy failed"); } document.body.removeChild(ta); }
+    });
+    var only = h("button", { type: "button", class: "btn sm", "aria-pressed": String(S.auditProblems), onclick: function () { S.auditProblems = !S.auditProblems; render(); } }, S.auditProblems ? "Show everything" : "Problems only");
+    var body = [h("div", { class: "auditbar" }, [only, copy])];
+    if (!v.events_ready) { body.unshift(h("div", { class: "banner warn", style: "margin-top:0" }, "The audit log table is missing on the server, so nothing can be recorded. Run: python manage.py migrate")); }
+    body.push(list);
+    return h("section", { class: "panel", "aria-label": "Audit log" }, [
+      h("div", { class: "ph" }, [h("div", {}, [h("h2", { text: "Audit log" }), h("p", { class: "sub", text: "Everything that happened to this video, newest first." })]), h("div", { class: "tags-end" }, [errors ? tag(errors + " error" + (errors > 1 ? "s" : ""), "bad") : null, warns ? tag(warns + " warning" + (warns > 1 ? "s" : ""), "warn") : null, !errors && !warns && evs.length ? tag("No problems", "ok") : null])]),
+      h("div", { class: "pb" }, body)
+    ]);
+  }
+
   /* ---- Right: presenter and voice settings ---- */
   function presenterCard(v) {
     var pr = v.presenter, locked = vBusy(v) || S.busy || !v.voice.can_change;
@@ -1974,6 +2108,16 @@
     if (mq.addEventListener) { mq.addEventListener("change", syncThemeButtons); }
   }
 
+  // Coming back to the tab: check the running job and the video right away (background tabs poll slowly).
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { return; }
+    if (S.active && S.active.run === "running") { pollActive(); }
+    var r = parseHash();
+    if (r.name === "project" && r.phase === "video" && S.proj && S.proj.id === r.id && S.proj.run === "done" && !S.busy) { loadVideo(r.id); }
+  });
+  // Another browser tab started or finished a job.
+  window.addEventListener("storage", function (e) { if (e.key === AKEY) { resumeActive(); } });
+
   // Old links like /?job=12 still work.
   var wanted = new URLSearchParams(window.location.search).get("job");
   if (wanted && /^\d+$/.test(wanted) && !location.hash) {
@@ -1981,6 +2125,7 @@
   }
   lastHash = location.hash;
   route(false);
+  resumeActive();
 })();
 </script>
 </body>

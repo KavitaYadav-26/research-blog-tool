@@ -140,3 +140,25 @@ class Video(models.Model):
 
     def __str__(self):
         return f"Video for job {self.job_id} [{self.status}]"
+
+
+class VideoEvent(models.Model):
+    """Audit log of the video (the video's counterpart of StageOutput): one row for each thing that happened."""
+
+    class Level(models.TextChoices):
+        INFO = "info", "Info"
+        OK = "ok", "Done"
+        WARN = "warn", "Warning"
+        ERROR = "error", "Error"
+
+    job = models.ForeignKey(BlogJob, on_delete=models.CASCADE, related_name="video_events")
+    stage = models.CharField(max_length=30)  # script, claim, approve, voice, assembly, qa, final, publish, settings, system
+    level = models.CharField(max_length=10, choices=Level.choices, default=Level.INFO)
+    message = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"[{self.level}] {self.stage}: {self.message[:60]}"

@@ -1,3 +1,4 @@
+import concurrent.futures
 import json
 import logging
 import os
@@ -97,6 +98,12 @@ def ask_json(prompt, retries=None, max_tokens=None):
 TAVILY_KEY = os.environ.get("TAVILY_API_KEY", "")
 
 
+def _own_site(url):
+    """Tavily sometimes returns its own pages (tavily.com/knowledge/...). They are not research sources."""
+    host = urlparse(url).netloc.lower().split(":")[0]
+    return host == "tavily.com" or host.endswith(".tavily.com")
+
+
 def _tavily(query, max_results):
     req = urllib.request.Request(
         "https://api.tavily.com/search",
@@ -106,7 +113,7 @@ def _tavily(query, max_results):
     with urllib.request.urlopen(req, timeout=20) as r:
         data = json.loads(r.read().decode())
     return [{"href": x["url"], "title": x.get("title", ""), "body": x.get("content", "")}
-            for x in data.get("results", []) if x.get("url")]
+            for x in data.get("results", []) if x.get("url") and not _own_site(x["url"])]
 
 
 def search_web(query, max_results=None):
@@ -143,16 +150,61 @@ def clean_title(title):
     return re.sub(r"\s+", " ", title).strip()[:90]
 
 
+def _env_int(name, default, minimum):
+    try:
+        return max(minimum, int(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+_PAGE_TIMEOUT = _env_int("PAGE_DOWNLOAD_TIMEOUT", 10, 2)    # seconds one download may wait for a site (it used to be 30)
+_FETCH_WORKERS = _env_int("PAGE_FETCH_WORKERS", 8, 1)       # pages downloaded at the same time
+_FETCH_DEADLINE = _env_int("PAGE_FETCH_DEADLINE", 25, 5)    # seconds to wait for all pages of one search together
+_fetch_config = None
+
+
+def _fetch_cfg():
+    global _fetch_config
+    if _fetch_config is None:
+        from trafilatura.settings import use_config
+        cfg = use_config()
+        cfg.set("DEFAULT", "DOWNLOAD_TIMEOUT", str(_PAGE_TIMEOUT))
+        _fetch_config = cfg
+    return _fetch_config
+
+
 def read_page(url, max_chars=None):
     max_chars = max_chars or settings.PAGE_MAX_CHARS
     try:
-        html = trafilatura.fetch_url(url)
+        html = trafilatura.fetch_url(url, config=_fetch_cfg())
         if not html:
             return ""
         text = trafilatura.extract(html)
         return text[:max_chars] if text else ""
     except Exception:
         return ""
+
+
+def _read_pages(urls, max_chars):
+    """Download the pages at the same time instead of one by one. Same order as `urls`.
+    A page that is too slow gives "" (the caller then uses the search snippet), so one dead site cannot stall the job."""
+    if not urls:
+        return []
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(len(urls), _FETCH_WORKERS))
+    futures = [pool.submit(read_page, u, max_chars) for u in urls]
+    done, _ = concurrent.futures.wait(futures, timeout=_FETCH_DEADLINE)
+    pool.shutdown(wait=False, cancel_futures=True)
+    out = []
+    for u, f in zip(urls, futures):
+        if f in done:
+            try:
+                out.append(f.result())
+            except Exception:
+                out.append("")
+        else:
+            logger.warning("Page took too long, using the search snippet instead: %s", u)
+            out.append("")
+    return out
 
 
 def gather_sources(queries, max_pages=None, max_chars=None, per_query=None):
@@ -168,9 +220,10 @@ def gather_sources(queries, max_pages=None, max_chars=None, per_query=None):
             seen.add(r["href"])
             unique.append(r)
 
+    chosen = unique[:max_pages]
+    texts = _read_pages([r["href"] for r in chosen], max_chars)
     pages = []
-    for r in unique[:max_pages]:
-        page = read_page(r["href"], max_chars=max_chars)
+    for r, page in zip(chosen, texts):
         pages.append({
             "url": r["href"],
             "title": clean_title(r["title"]),

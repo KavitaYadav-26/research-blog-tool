@@ -1,6 +1,8 @@
 """Everything the page shows about the video comes from here (the page only draws this payload)."""
 import logging
 import threading
+import traceback
+from contextlib import contextmanager
 from datetime import timedelta
 
 from django.conf import settings
@@ -8,7 +10,7 @@ from django.db import connection
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import Blog, Video
+from .models import Blog, Video, VideoEvent
 from . import review
 from .pipeline import imagegen
 from .pipeline import publish as publisher
@@ -29,6 +31,59 @@ AFTER_SCRIPT = (S.SCRIPT_APPROVED, S.VIDEO_READY)
 
 class VideoError(Exception):
     """A problem with the request, with a message that is safe to show."""
+
+
+# ---------- Audit log: what happened to this video, kept in the database ----------
+
+def _event(job, stage, level, message):
+    """Write one line to the video's audit log. It must never break the video work."""
+    try:
+        VideoEvent.objects.create(job_id=getattr(job, "pk", job), stage=stage, level=level, message=str(message)[:4000])
+    except Exception:
+        logger.exception("Could not write the video audit log")  # this logger is skipped by the handler below
+
+
+class _AuditHandler(logging.Handler):
+    """While a background step runs, copy its warnings and errors (ffmpeg, lip-sync, scene fallbacks ...) into the audit log."""
+
+    def __init__(self, job_id, stage):
+        super().__init__(level=logging.WARNING)
+        self.job_id, self.stage, self.thread, self._busy = job_id, stage, threading.get_ident(), False
+
+    def emit(self, record):
+        if self._busy or record.thread != self.thread or record.name == __name__:
+            return
+        self._busy = True
+        try:
+            message = record.getMessage()
+            if record.exc_info and record.exc_info[0]:
+                message += " | " + "".join(traceback.format_exception_only(record.exc_info[0], record.exc_info[1])).strip()
+            _event(self.job_id, self.stage, "error" if record.levelno >= logging.ERROR else "warn", message[:1500])
+        except Exception:
+            pass
+        finally:
+            self._busy = False
+
+
+@contextmanager
+def _capture(job_id, stage):
+    handler = _AuditHandler(job_id, stage)
+    parent = logging.getLogger("blogs")
+    parent.addHandler(handler)
+    try:
+        yield
+    finally:
+        parent.removeHandler(handler)
+
+
+def _events(job):
+    """The newest 200 audit lines, oldest first. (None if the table does not exist yet: run migrate.)"""
+    try:
+        rows = list(VideoEvent.objects.filter(job=job).order_by("-id")[:200])
+    except Exception:
+        logger.exception("Could not read the video audit log (did you run migrate?)")
+        return None
+    return [{"id": e.id, "time": e.created_at.timestamp(), "stage": e.stage, "level": e.level, "message": e.message} for e in reversed(rows)]
 
 
 def _estimate(scenes):
@@ -58,6 +113,7 @@ def _fix_stuck(video):
             video.status, video.render = S.SCRIPT_APPROVED, {}
             video.error = "That step was interrupted (the server restarted). Press the button again."
         video.save(update_fields=["status", "error", "render", "updated_at"])
+        _event(video.job_id, "system", "error", video.error)
     return video
 
 
@@ -136,6 +192,7 @@ def _actions(blog, video, voice_ready):
 
 
 def build_payload(job, blog):
+    events = _events(job)
     video = _fix_stuck(Video.objects.filter(job=job).first())
     scenes = (video.script or {}).get("scenes", []) if video else []
     gender = vvoice.clean_gender(video.voice_gender if video else None)
@@ -173,6 +230,8 @@ def build_payload(job, blog):
                    "seconds": render.get("seconds"), "presenter": render.get("presenter", ""), "megabytes": round(render.get("bytes", 0) / 1_000_000, 1)} if ready else None),
         "presenter": _presenter_info(job, gender),
         "actions": _actions(blog, video, voice_ready),
+        "events": events or [],
+        "events_ready": events is not None,
     }
 
 
@@ -180,12 +239,20 @@ def _run_generation(job_id):
     from .models import BlogJob
     try:
         job = BlogJob.objects.get(pk=job_id)
+        _event(job_id, "script", "info", "Script writing started.")
         try:
-            scenes = vscript.build_scenes(job)
+            with _capture(job_id, "script"):
+                scenes = vscript.build_scenes(job)
         except Exception as e:  # shown to the person, not a crash
             logger.exception("Job %s: script failed", job_id)
+            _event(job_id, "script", "error", f"Script failed: {e}")
             Video.objects.filter(job_id=job_id).update(status=S.FAILED, error=str(e)[:500])
             return
+        issues = sum(len(s.get("issues", [])) for s in scenes)
+        _event(job_id, "script", "ok", f"Script written: {len(scenes)} scenes.")
+        _event(job_id, "claim", "ok" if not issues else "warn",
+               "Claim check: every scene matches the verified facts." if not issues
+               else f"Claim check: {issues} sentence(s) use a number or name that the facts do not contain.")
         Video.objects.filter(job_id=job_id).update(status=S.SCRIPT_REVIEW, error="", script={"scenes": scenes}, render={})
     finally:
         connection.close()
@@ -202,12 +269,16 @@ def _run_voice(job_id):
     from .models import BlogJob
     try:
         job = BlogJob.objects.get(pk=job_id)
+        _event(job_id, "voice", "info", "Voice generation started.")
         try:
-            vvoice.make_voice(job, allow_unapproved=True)  # the page already checked the approval
+            with _capture(job_id, "voice"):
+                vvoice.make_voice(job, allow_unapproved=True)  # the page already checked the approval
         except Exception as e:  # shown to the person; the script stays approved
             logger.exception("Job %s: voice failed", job_id)
+            _event(job_id, "voice", "error", f"Voice failed: {e}")
             Video.objects.filter(job_id=job_id).update(status=S.SCRIPT_APPROVED, error=str(e)[:300])
             return
+        _event(job_id, "voice", "ok", "Voice generation finished.")
         Video.objects.filter(job_id=job_id).update(status=S.SCRIPT_APPROVED, error="")
     finally:
         connection.close()
@@ -219,20 +290,38 @@ def _run_build(job_id):
         job = BlogJob.objects.get(pk=job_id)
         video = Video.objects.get(job=job)
 
+        last = {"text": None}
+
         def progress(text):
             Video.objects.filter(job_id=job_id).update(render={"progress": text})
+            if text != last["text"]:
+                last["text"] = text
+                _event(job_id, "assembly", "info", text)
 
+        _event(job_id, "assembly", "info", "Build started.")
         try:
-            result = vassemble.build(job, video.script.get("scenes", []), progress=progress)
+            with _capture(job_id, "assembly"):
+                result = vassemble.build(job, video.script.get("scenes", []), progress=progress)
         except Exception as e:  # shown to the person
             logger.exception("Job %s: video build failed", job_id)
+            _event(job_id, "assembly", "error", f"Build failed: {e}")
             Video.objects.filter(job_id=job_id).update(status=S.SCRIPT_APPROVED, error=str(e)[:400], render={})
             return
         try:
-            result["qa"] = vqa.check(job, video.script.get("scenes", []), result)
+            with _capture(job_id, "qa"):
+                result["qa"] = vqa.check(job, video.script.get("scenes", []), result)
         except Exception as e:  # a broken check must not hide a good video
             logger.exception("Job %s: video check failed", job_id)
+            _event(job_id, "qa", "error", f"The quality check itself failed: {e}")
             result["qa"] = [{"name": "Video check", "ok": False, "blocking": True, "note": "The check itself failed: " + str(e)[:150]}]
+        _event(job_id, "assembly", "ok",
+               f"Video built: {result.get('seconds')} s, {round(result.get('bytes', 0) / 1_000_000, 1)} MB, presenter: {result.get('presenter', '') or 'none'}.")
+        checks = result.get("qa", [])
+        bad = [c for c in checks if not c.get("ok")]
+        for c in bad:
+            _event(job_id, "qa", "error" if c.get("blocking") else "warn", f"{c.get('name')}: {c.get('note')}")
+        _event(job_id, "qa", "ok" if not bad else ("error" if any(c.get("blocking") for c in bad) else "warn"),
+               f"Quality check: {len(checks)} checks, {len(bad)} not OK.")
         Video.objects.filter(job_id=job_id).update(status=S.VIDEO_READY, error="", render=result)
     finally:
         connection.close()
@@ -270,6 +359,7 @@ def apply_action(job, blog, data):
             video.status, video.render = S.SCRIPT_APPROVED, {}
             fields += ["status", "render"]
         video.save(update_fields=fields)
+        _event(job, "settings", "info", f"Voice changed to {gender}." + (" The built video has to be built again." if status == S.VIDEO_READY else ""))
         if status == S.SCRIPT_REVIEW:
             return f"{gender.capitalize()} voice selected. It is used after you approve the script and press Make voice."
         return f"{gender.capitalize()} voice selected. Press Make voice again, then Build video."
@@ -281,10 +371,12 @@ def apply_action(job, blog, data):
         try:
             vpresenter.draw_new_portrait(gender)    # the old picture stays if this fails
         except Exception as e:
+            _event(job, "settings", "error", "Could not draw a presenter: " + str(e)[:500])
             raise VideoError("Could not draw a presenter: " + review._friendly_error(str(e))) from e
         if status == S.VIDEO_READY:                  # the built video shows the old face
             video.status, video.render = S.SCRIPT_APPROVED, {}
             video.save(update_fields=["status", "render", "updated_at"])
+        _event(job, "settings", "info", "A new presenter was drawn." + (" The built video has to be built again." if status == S.VIDEO_READY else ""))
         return "A new presenter was drawn. Build the video again to use it."
 
     if action in ("approve_video", "publish_video"):
@@ -301,6 +393,7 @@ def apply_action(job, blog, data):
             render["approved"] = True
             video.render = render
             video.save(update_fields=["render", "updated_at"])
+            _event(job, "final", "ok", "Video approved.")
             return "Video approved. You can publish it now."
         if not render.get("approved"):
             raise VideoError("Approve the video first.")
@@ -313,13 +406,16 @@ def apply_action(job, blog, data):
             render["published"] = False
             video.render = render
             video.save(update_fields=["render", "updated_at"])
+            _event(job, "publish", "error", "Could not publish the video: " + str(e)[:1000])
             raise VideoError("Could not publish the video: " + str(e)[:200]) from e
         note = (" Notes: " + " ".join(result["warnings"])) if result["warnings"] else ""
         if not result.get("video"):
             render["published"] = False
             video.render = render
             video.save(update_fields=["render", "updated_at"])
+            _event(job, "publish", "error", "The video could not be added to the package." + note)
             raise VideoError("The video could not be added to the package." + note)
+        _event(job, "publish", "ok", "Video published with its thumbnail, subtitles and SEO data." + note)
         return "Video published with its thumbnail, subtitles and SEO data. Download the package from the blog above." + note
 
     if action == "make_voice":
@@ -360,6 +456,7 @@ def apply_action(job, blog, data):
         video.render = {}                    # a built video no longer matches the words
         video.status = S.SCRIPT_REVIEW       # an edit needs approval again
         video.save()
+        _event(job, "script", "info", f"Scene {n} edited. " + ("Claim check passed." if not scene["issues"] else f"Claim check: {len(scene['issues'])} sentence(s) still do not match the facts."))
         return "Scene saved and checked again." if not scene["issues"] else "Scene saved. Some sentences still do not match the facts."
 
     if action == "approve_script":
@@ -367,6 +464,7 @@ def apply_action(job, blog, data):
             raise VideoError("The script is already approved." if status in AFTER_SCRIPT else "Nothing to approve.")
         video.status = S.SCRIPT_APPROVED
         video.save(update_fields=["status", "updated_at"])
+        _event(job, "approve", "ok", "Script approved.")
         return "Script approved."
 
     # reopen
@@ -374,4 +472,5 @@ def apply_action(job, blog, data):
         raise VideoError("The script is not approved.")
     video.status, video.render = S.SCRIPT_REVIEW, {}
     video.save(update_fields=["status", "render", "updated_at"])
+    _event(job, "approve", "info", "Script reopened for changes.")
     return "Script reopened for changes."
